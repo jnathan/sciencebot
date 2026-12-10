@@ -64,7 +64,7 @@ Do not duplicate entire conversation histories in project documentation.
 ## Git commit identity
 
 - All agent-generated commits must use the designated `sciencebot-assistant` identity for both author and committer.
-- All agent-generated commits must use the designated `sciencebot-assistant@users.noreply.github.com' email address for both the author and committer.
+- All agent-generated commits must use the designated `sciencebot-assistant@sciencebot.invalid' email address for both the author and committer.
 - Set the identity using command-scoped `GIT_AUTHOR_NAME`, `GIT_AUTHOR_EMAIL`, `GIT_COMMITTER_NAME`, and `GIT_COMMITTER_EMAIL` environment variables.
 - Never modify persistent Git identity configuration at the system, global, local, or worktree level.
 - Preserve the human operator's default Git identity.
