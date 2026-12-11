@@ -47,3 +47,5 @@ distributed deployment in mind.
 - [Architecture](docs/architecture.md) — components and research lifecycle.
 - [Design decisions](docs/decisions.md) — decisions, rationale, and open choices.
 - [Research notes](docs/research.md) — source findings, references, and questions.
+- [Session handoff](docs/session-handoff.md) — outstanding work and context for
+  resuming the design.
