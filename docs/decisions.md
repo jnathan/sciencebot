@@ -462,13 +462,51 @@ work remaining yields a partial report with a saved checkpoint for resumption.
 
   Report the number of works found only through the archive.
 
+### Coders
+
+The operator configured three coders on 2026-12-11. Each comes from a
+different provider.
+
+| Role | Provider | Access | Model | Effort | Version string |
+| --- | --- | --- | --- | --- | --- |
+| Primary coder | Amazon | Vercel AI Gateway | `ergo-1.0` | high | `vercel-ai-gateway/amazon/ergo-1.0:high` |
+| Independent coder | OpenAI | Codex TUI, ChatGPT sign-in | `gpt-6.2-astra` | medium | `openai/codex-tui/chatgpt/gpt-6.2-astra:medium` |
+| Adjudicator | Moonshot AI | Vercel AI Gateway | `kimi-k3.1-pro` | high | `vercel-ai-gateway/moonshotai/kimi-k3.1-pro:high` |
+
+- The **primary coder** makes every eligibility, attribution, matching,
+  venue, and artifact decision.
+- The **independent coder** re-codes a random sample, every positive, and
+  the codebook pilot, without seeing the primary coder's decisions.
+- The **adjudicator** resolves disagreements between the two. It receives
+  both decisions and rationales, and its ruling is logged like any other
+  decision. It must come from a provider outside the four studied companies.
+  A case it cannot settle under the codebook goes to the operator.
+
+Record each coder's full configuration in the frozen codebook. Record the
+provider, access route (including any gateway), and version string in every
+decision-log record. Vercel AI Gateway calls fall under the
+[budget and recovery rules](#budget-and-recovery-rules).
+
+Disclose these conflicts:
+- OpenAI, a studied company, supplies the independent coder.
+- Amazon, which supplies the primary coder, is a major investor in Anthropic,
+  a studied company.
+- Sciencebot development used Claude, made by Anthropic.
+
+The adjudicator exists partly to mitigate these conflicts.
+
 ### Open study decisions
 
 Settle these before discovery starts. Commit the settled protocol so that its
 timestamp predates data collection.
 
-- **Second coder.** Choose the provider and model for the independent
-  re-coding. It must come from a different provider than the primary coder.
+- **Independent-coder access.** The independent coder runs through Codex
+  with ChatGPT sign-in, not through a metered API. Before the pilot, confirm
+  four things: it can run unattended from code; the decision log can capture
+  the exact prompt, raw output, and model version; its usage can be
+  accounted for under the [budget rules](#budget-and-recovery-rules); and the
+  subscription terms permit this use. If any of these fails, use an API route
+  to the same model instead.
 - **Codebook freeze.** Write the [study codebook](#study-codebook), pilot it,
   and freeze it.
 

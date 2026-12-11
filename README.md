@@ -23,8 +23,11 @@ toward neither rate. The study predicts that each company's peer-review rate
 is below 15%, and that fewer papers make their code, data, and models fully
 available. Artifact availability is checked only; no results are reproduced.
 Only the 2021 to 2024 release years, each followed for at least two years,
-count toward the verdict. Before discovery can start, a second-coder provider
-must be chosen and the codebook piloted and frozen.
+count toward the verdict. Three LLM coders from different providers code the
+papers. A primary coder decides every paper, an independent coder re-checks a
+sample and every positive, and an adjudicator settles disagreements. An
+append-only log records every decision. Before
+discovery can start, the codebook must be piloted and frozen.
 [Study protocol](docs/decisions.md#first-research-objective)
 
 The SQLite budget and recovery prototype passed all 15 tests. A live Vercel

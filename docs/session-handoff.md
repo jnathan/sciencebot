@@ -30,8 +30,10 @@ checked without reproduction. Only the 2021 to 2024 cohorts count toward the
 verdict. The operator chose three central sources each for Google and Meta,
 to be deduplicated; GitHub is enumerated only for OpenAI and Anthropic.
 **Discovery is blocked on the
-[open study decisions](decisions.md#open-study-decisions)**: the choice
-of second-coder provider, and a pilot and freeze of the
+[open study decisions](decisions.md#open-study-decisions)**: confirming
+that the independent coder's Codex and ChatGPT access can be automated, logged,
+and budgeted (the [coders](decisions.md#coders) are Amazon Ergo as primary,
+OpenAI gpt-6.2-astra as independent coder, and Moonshot Kimi as adjudicator), and a pilot and freeze of the
 [codebook](decisions.md#study-codebook) (kappa threshold configurable, default
 0.8 or greater; OSF registration deferred). Internet Archive snapshots of the
 listings are checked as a disclosed best-effort step. The Google Research
