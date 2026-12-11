@@ -30,11 +30,14 @@ checked without reproduction. Only the 2021 to 2024 cohorts count toward the
 verdict. The operator chose three central sources each for Google and Meta,
 to be deduplicated; GitHub is enumerated only for OpenAI and Anthropic.
 **Discovery is blocked on the
-[open study decisions](decisions.md#open-study-decisions)**: a browser check
-of the Meta sources, which returned HTTP 400 to automated requests, and of
-Google's coverage before the August 2023 merger; an audit of study decisions;
-archived listings; and a pilot and freeze of the
-[codebook](decisions.md#study-codebook).
+[open study decisions](decisions.md#open-study-decisions)**: Google's
+coverage before the August 2023 merger and legacy listing URLs, the choice
+of second-coder provider, and a pilot and freeze of the
+[codebook](decisions.md#study-codebook) (kappa threshold configurable, default
+0.8 or greater; OSF registration deferred). Internet Archive snapshots of the
+listings are checked as a disclosed best-effort step. The Meta sources need
+Chrome's full navigation headers and reach back before 2021. Decision audits
+rest on an append-only decision log written by the code.
 The agreed direction and open design choices are in [decisions.md](decisions.md),
 component boundaries in
 [architecture.md](architecture.md), and source research and candidate reviews

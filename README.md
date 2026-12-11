@@ -23,9 +23,9 @@ toward neither rate. The study predicts that each company's peer-review rate
 is below 15%, and that fewer papers make their code, data, and models fully
 available. Artifact availability is checked only; no results are reproduced.
 Only the 2021 to 2024 release years, each followed for at least two years,
-count toward the verdict. A browser check of the Meta sources and of Google's
-coverage before 2023, an audit of study decisions, and a frozen codebook
-remain before discovery can start.
+count toward the verdict. Before discovery can start, Google's coverage
+before 2023 must be checked, a second-coder provider chosen, and the codebook
+piloted and frozen.
 [Study protocol](docs/decisions.md#first-research-objective)
 
 The SQLite budget and recovery prototype passed all 15 tests. A live Vercel

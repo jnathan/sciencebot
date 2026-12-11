@@ -223,10 +223,16 @@ every source that listed each work. A check that day found the following; see
 - **Meta AI research** (`research.meta.ai`) lists dated posts from October
   2026 onward. Its "Publications" link leads to
   `ai.meta.com/results/?content_types[0]=publication`.
-- The **Facebook AI Research publications** and **Meta AI search** URLs, and
-  the publications results page, returned HTTP 400 error pages to non-browser
-  requests. Their contents and date depth are unverified and need a
-  browser-resembling client.
+- The **Facebook AI Research publications**, **Meta AI search**, and
+  publications results pages return HTTP 400 to minimal clients. They return
+  HTTP 200 to requests carrying Chrome's full navigation headers. The
+  operator confirmed that all three work in a browser. The Meta AI
+  publications results are server-paginated at 12 entries per page. Page 100
+  was dated 2017 to 2018, so the listing reaches well before 2021. Dates
+  within a page were not strictly descending, so screen this listing to its
+  end. Meta AI search reported 2,915 results that mix publications and blog
+  posts. The newest dated entries on the Facebook AI Research page were from
+  August 2023.
 
 **Listing bias.** A database that lists papers by their accepted venue
 favors published work and would inflate a company's rate compared with the
@@ -398,26 +404,55 @@ work remaining yields a partial report with a saved checkpoint for resumption.
   record the provider, model, and model version used. Decided on 2026-12-11.
   Claude is made by Anthropic, one of the studied companies, so also record
   when a decision about a company's work was made with that company's model.
+- **Decision audit.** Code review checks the software, not the eligibility,
+  matching, venue, and artifact decisions the software records. An LLM from a
+  different provider than the primary coder independently re-codes a random
+  sample, every positive is checked, and search sensitivity is validated on
+  works known to be published. The audit must rest on an **append-only
+  decision log** that the code writes as it runs, not on summaries written
+  afterward. Each record holds:
+  - the work and the decision variable;
+  - hashes, URLs, and access times of the inputs;
+  - the codebook and prompt versions;
+  - the provider, model, version, and parameters;
+  - the raw model output and the parsed decision;
+  - the timestamp;
+  - any operator decision and the reason for it.
+
+  Code computes the agreement statistics from this log. Decided on
+  2026-12-11.
 - **Scope statement.** The report must state that the study measures research
   the companies publicized through their own channels, not all research by
   their employees. Decided on 2026-12-11.
+- **Archived listings.** This is a best-effort check, adopted on 2026-12-11.
+  For each listing URL and each known legacy listing URL, use the Internet
+  Archive's Wayback Machine index to fetch about one snapshot per quarter
+  from 2021 through the cutoff. Extract the entries and compare them with the
+  current listing. Treat entries missing from the current listing as
+  candidates, flag them as removed from the listing, check whether their
+  release pages still exist, and process them under the normal protocol.
+  Archived pre-merger DeepMind and Google Brain listings can supply Google
+  releases from before August 2023. Log every snapshot used, with its URL and
+  timestamp, and the snapshots that could not be retrieved. The report must
+  disclose the limitations:
+  - snapshots are incomplete;
+  - content behind "Load more" or JavaScript is often missing;
+  - legacy URLs may be incomplete;
+  - each snapshot shows only its capture date.
+
+  Report the number of works found only through the archive.
 
 ### Open study decisions
 
 Settle these before discovery starts. Commit the settled protocol so that its
 timestamp predates data collection.
 
-- **Google and Meta source depth.** Verify in a browser that the Meta sources
-  reach back to January 2021. Check whether the Google Research database
-  covers DeepMind and Google Brain before the August 2023 merger. If either
-  check fails, add archived or legacy listings before discovery.
-- **Audit of study decisions.** Code review checks the software, not the
-  eligibility, matching, and venue decisions it records. Proposed: have a
-  person or an adversarial LLM from a different provider independently
-  re-code a random sample, report agreement, and check every positive. Also
-  validate search sensitivity on works known to be published.
-- **Archived listings.** Proposed: check Internet Archive snapshots of the
-  listings for removed releases.
+- **Google source depth.** Check whether the Google Research database covers
+  DeepMind and Google Brain before the August 2023 merger. If it does not,
+  rely on [archived listings](#study-integrity) for that period. Identify the
+  legacy listing URLs for DeepMind, Google Brain, and Facebook AI.
+- **Second coder.** Choose the provider and model for the independent
+  re-coding. It must come from a different provider than the primary coder.
 - **Codebook freeze.** Write the [study codebook](#study-codebook), pilot it,
   and freeze it.
 
@@ -440,10 +475,20 @@ borderline cases:
 
 Then pilot the codebook on a stratified set of about 30 candidates across the
 four companies and several cohorts. Have the coders listed under the decision
-audit apply it independently. Revise the unclear rules and repeat until
-agreement is acceptable. Freeze the codebook and the fixed cutoff date in a
-tagged commit before main discovery. After the freeze, record any change as a
-dated amendment with its rationale, and re-code the works it affects.
+audit apply it independently, recording every decision in the decision log.
+Code computes percent agreement and Cohen's kappa for each decision variable.
+Revise the unclear rules and prompts, then repeat on a fresh sample until
+every variable meets the agreement threshold. The threshold is a configurable
+kappa value, defaulting to **0.8 or greater**; record the value used with the
+results. The operator set this on 2026-12-11. Re-code the pilot works under
+the frozen version, because they belong to the study population.
+
+Model prompts are part of the codebook and are versioned with it. Freeze the
+codebook, the prompts, the fixed cutoff date, and the software version in a
+tagged commit, such as `study-1-protocol-v1`. Push it before main discovery.
+After the freeze, record any change as a dated amendment with its rationale,
+re-code the works it affects, and list every amendment in the report. An
+external registration such as OSF is deferred to a future version.
 
 ## First-version document extraction
 

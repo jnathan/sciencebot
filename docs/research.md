@@ -639,6 +639,23 @@ a browser-like `User-Agent`:
   `https://ai.meta.com/global_search/`, and the `ai.meta.com/results`
   publications URL. They need checking in a browser.
 
+The operator confirmed that the three Meta URLs work in a browser. Repeating
+the requests with Chrome 131's full navigation headers (`Accept`,
+`Accept-Language`, `Sec-Fetch-*`, `sec-ch-ua*`, `Upgrade-Insecure-Requests`),
+a cookie jar, and HTTP/2 returned HTTP 200 for all three. The block is
+therefore header-based. The shared transport's browser-resembling profiles
+should handle it, and no JavaScript rendering was needed.
+
+- `ai.meta.com/results/?content_types[0]=publication` is server-paginated
+  (`?page=N`) at 12 entries per page. The first page began at November 12,
+  2026. Page 100 spanned August 6, 2017 to November 30, 2018, and page 200 had
+  no entries. Dates within page 100 were not in descending order.
+- `ai.meta.com/global_search/` reported "2915 results", mixing publications
+  and blog posts, and paginates with `?page=N`.
+- The `research.facebook.com` FAIR research-area page has year filters from
+  2015 to 2026 and paginates under `/page/N/`. The newest dates on its first
+  page were from August 2023.
+
 These counts come from one fetch of each page. The check did not establish
 whether the Google Research database includes DeepMind papers, how its year
 is assigned, or whether earlier DeepMind and Google Brain listings survive in
