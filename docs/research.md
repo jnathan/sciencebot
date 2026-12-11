@@ -245,8 +245,9 @@ states that admin endpoints use a separate admin API key. Vercel documents a
 [billing charges API](https://vercel.com/changelog/access-billing-usage-cost-data-api)
 with daily granularity. These aggregate records can help reconcile costs, but
 their existence alone does not establish account access, immediate reporting,
-or attribution to an individual research objective. Per-request accounting,
-price discovery, shared infrastructure charges, and unknown costs remain open.
+or attribution to an individual research objective. The available evidence
+for request-level billing, price discovery and metered infrastructure attribution
+still needs verification for each provider and account.
 
 Further documentation reviewed 2026-12-10:
 
@@ -279,7 +280,9 @@ guideline and spending limit for planning, use planning to suggest the actual
 overall budget, and preserve completed work for resumption if the budget needs
 to grow. Planning expenditure counts toward the approved overall budget. See
 decisions.md for the decision.
-The accounting mechanics below remain proposals, not implemented behavior.
+The estimation details below remain proposals. The
+[budget and recovery rules](decisions.md#budget-and-recovery-rules) define
+how to account for reserved funds and actual charges.
 For each research stage, estimate the number of operations and input,
 output, cached or other relevant units, and multiply by the applicable price
 for the actual provider, model, service tier and route. Add known tool fees,
@@ -303,29 +306,39 @@ established, support operator-supplied prices and preserve provenance rather
 than rely on unverified scraping. Discovery of a supported OpenAI price catalog
 API and Vercel's model-catalog API remains to be researched.
 
-Proposed execution accounting: associate each request attempt with an objective
-and stage, record measured usage and request identifiers without storing
-sensitive prompts, and reserve a conservative amount before starting billable
-work. Atomically account for concurrent reservations. Replace the reservation
-with measured or provider-reported cost where available, while retaining a
-separate uncertain charge for an interrupted request whose outcome is unknown.
-Do not retry it as if it were free. Reconcile aggregates with provider records
-later, explicitly retaining unmatched or shared amounts. Avoid counting the
-same gateway and upstream charge twice; the actual billing route matters.
+For provider integration, retain measured usage, billing route and request
+identifiers without storing sensitive prompts. Match gateway and upstream
+records for the same charge to avoid double counting. Attribute incremental
+compute or storage using the objective's metered quantities and the applicable
+rate. Keep unattributed amounts visible when the provider exposes only a shared
+aggregate. Verification against actual account records remains outstanding.
 
-Pause new covered work when the available budget cannot cover a conservative
-reservation, pricing is unknown or stale under the chosen policy, or uncertain
-charges make the remaining allowance insufficient. Already submitted work,
-unmetered services, changing rates, and provider reporting delays mean an
-application budget is not an absolute invoice guarantee. Planning calls count
-against the provisional budget and the eventual approved objective budget; the
-operator must choose how to handle unknown costs and shared infrastructure.
+#### Budget and recovery acceptance cases
 
-Code is not needed to establish this proposal. Later, use deterministic tests
-with fake providers to check arithmetic, cached-token accounting, concurrent
-reservations, missing usage, retries, cancellation and reconciliation; compare
-a small approved billable integration test with real provider records only when
-an implementation and the relevant account access exist.
+These examples specify expected results for the future functional test. Start
+each row with a $10 total cap, $2 in settled planning charges, a separate $3
+active reservation and a $1 reservation for a request that just timed out.
+
+| Event | Keep the funds reserved (default) | Make the funds available immediately |
+| --- | --- | --- |
+| The timeout leaves billing unknown. | $4 available, $1 held. | $5 available, $1 still awaiting billing evidence. |
+| The provider confirms a zero charge. | $5 available. | $5 available. |
+| The provider bills $0.60, then repeats the same billing record. | $4.40 available after either delivery. | $4.40 available after either delivery. |
+| Two new $3 requests compete for funds before settlement. | One can reserve, leaving $1 available. | One can reserve, leaving $2 available. |
+| The operator raises the cap to $12 before settlement. | $6 available. | $7 available. |
+
+With immediate release, if the remaining $5 is spent before the $0.60 bill
+arrives, the balance becomes −$0.60. New paid work pauses. Restarting with
+the same ledger preserves that balance. Raising the total cap to $12 leaves
+$1.40 available and preserves completed lookups.
+
+Other acceptance cases cover a saved lookup with missing usage (reuse the
+result and hold its reservation), a crash before saving a discovery page
+(recover from its last committed cursor), and an unknown price (leave the
+paid step pending). With $4 available and the original result unrecoverable,
+a $3 replacement can reserve funds once if the plan permits one paid retry.
+A restart must find that attempt before issuing another. With the same $4
+available but no authorized paid retry, leave the lookup pending for review.
 
 #### Established estimation practice and agent research
 
@@ -417,10 +430,9 @@ proposals, not an empirically calibrated standard:
 5. Separate the estimated total from the approved cap. Reserve a conservative
    per-call bound based on known input, permitted maximum output, applicable
    rates and other bounded charges, before dispatch. Include all in-flight
-   reservations and uncertain charges in available budget. When a credible
-   bound or price is missing, require an explicit policy and operator decision;
-   remaining work pauses if the covered budget cannot fund the next call. This
-   does not cap external fees or already submitted calls outside that bound.
+   reservations and any funds held for uncertain charges when calculating the
+   available budget. A call with a missing price or maximum cost stays pending.
+   Already submitted calls can settle above the amount reserved.
 
 Only consider empirical prediction intervals after enough comparable,
 independently evaluated objectives are available. Measure actual coverage and
@@ -433,6 +445,28 @@ recorded in [paper-lengths](../experiments/2026-12-10-paper-lengths.md), with a
 reproduction script. Extracted full-text token counts varied roughly 6.2-fold;
 the sample is neither representative nor a forecast-accuracy evaluation, and
 PDF extraction quality was not systematically assessed.
+
+The [cost estimate replay](../experiments/cost-estimate-replay.md) tested pilot
+forecasts on 542 published AstaBench cost records for paper finding, literature
+QA, and table synthesis. Across 100 re-splits, mean absolute error on held-out
+total model cost was 14.8% for ten pilot runs and 10.7% for twenty. In the
+primary split the ten-run ScholarQA pilot underestimated the 80 held-out runs by
+$62.93. Two LitQA2 records had a zero cost field and no usage. Excluding them
+changed the base error from −0.08% to +9.0% for that task.
+
+On a separate QASPER input-text replay, estimating with the known number of
+questions per paper reduced mean absolute total error across splits from 14.4%
+to 6.9%. This measures one fixed retrieval stage. The historical dollar replay
+measures other agents' model costs. Sciencebot still needs forecast and usage
+records from its own complete objectives before selecting calibrated defaults.
+
+The [prospective local validation](../experiments/cost-estimate-replay.md#prospective-local-validation)
+saved a forecast before processing 121 held-out papers and measured indexing,
+retrieval, request preparation, and report output. It underestimated assembled
+request text by 11.4%. The approved live validation uses direct OpenAI with a
+$0.05 cap. The public model rates and API metering fields were checked, and a
+runner is ready to compare its pre-dispatch forecast with returned usage. Live
+account rates, reported usage, and billing reconciliation remain pending.
 
 An exploratory [keyword versus hybrid retrieval smoke test](../experiments/2026-12-10-retrieval-smoke.md)
 ran locally over the same five papers. Both found the designated paper for all

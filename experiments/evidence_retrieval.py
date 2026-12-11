@@ -11,10 +11,6 @@ import sqlite3
 import tarfile
 from time import perf_counter
 
-from fastembed import TextEmbedding
-import numpy as np
-
-
 DATA_SHA256 = "c235e35c3b6bfee06805cd5ecf421ad2ca73ef8ad44739cd2cc8a862e006176b"
 SCIFACT_SHA256 = "11c621288d41ac144d29b13b0f8503b3820b7d6e8b1f6ff24dff335c196d76be"
 MODEL_REVISION = "aa8f8b060edb00e03bfdd08813a2949946c8ba55"
@@ -80,6 +76,8 @@ def build_keyword_index(texts):
 
 
 def rank(db, model, vectors, question, rows):
+    import numpy as np
+
     start = perf_counter()
     lexical = keyword_ranking(db, question)
     keyword_seconds = perf_counter() - start
@@ -95,6 +93,8 @@ def rank(db, model, vectors, question, rows):
 
 
 def evaluate_paper(paper_id, paper, model):
+    import numpy as np
+
     rows = list(paragraphs(paper))
     texts = [text for _, text in rows]
     locations = defaultdict(list)
@@ -124,6 +124,8 @@ def evaluate_paper(paper_id, paper, model):
 
 
 def evaluate_scifact(path, model):
+    import numpy as np
+
     with tarfile.open(path, "r:gz") as archive:
         corpus = map(json.loads, archive.extractfile("data/corpus.jsonl"))
         rows = [(f"{doc['doc_id']}/{idx}", sentence) for doc in corpus
@@ -158,6 +160,8 @@ def evaluate_scifact(path, model):
 
 
 def main():
+    from fastembed import TextEmbedding
+
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("benchmark", choices=("qasper", "scifact"))
     parser.add_argument("dataset", type=Path)

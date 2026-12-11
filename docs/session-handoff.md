@@ -6,35 +6,55 @@ and locally recorded upstream were at `a9c24b4`. The scripts under
 `experiments/` are research prototypes. The application framework, transport,
 retrieval and citation verification components still await implementation.
 
-The operator wants to continue discussing the open research questions before
-choosing the assistant's first research task. The agreed direction and open
-design choices are in [decisions.md](decisions.md), component boundaries in
+The operator selected the [first research objective](decisions.md#first-research-objective)
+on 2026-12-11. Include any AI-related work resembling a white paper or an
+academic paper that OpenAI or Anthropic made public from January 1, 2021
+through the present day, inclusive (December 11, 2026 as of this update).
+Company websites and company-owned public source-code repositories count as
+release channels. Report the total eligible works and the proportion published
+in journals whose peer-review process can be verified, including open-access
+journals. Look for later journal articles reporting substantially the same
+research, record the evidence linking versions, and count each work once across
+release channels and versions. The study has not started.
+The agreed direction and open design choices are in [decisions.md](decisions.md),
+component boundaries in
 [architecture.md](architecture.md), and source research and candidate reviews
 in [research.md](research.md). The top-level unit is a **research objective**.
 Python is the initial implementation language.
+
+**Objective 4 is complete at the design stage.** The
+[budget and recovery rules](decisions.md#budget-and-recovery-rules) cover
+which charges count, the operator's choice to hold or release funds after a
+failed request, paid replacements, checkpoints and resumption. The
+[acceptance cases](research.md#budget-and-recovery-acceptance-cases) give
+expected balances for both settings. The functional test remains on hold.
 
 ## Outstanding work
 
 - Continue the open research questions in [research.md](research.md), including
   provider pricing and usage data, workload estimation, document extraction,
-  browser-resembling transport and proxy behavior, and job persistence. Discuss
-  priorities and tradeoffs with the operator rather than assume the first task.
-- The operator selected provider pricing and cost planning for discussion.
-  Preliminary provider findings and an unapproved accounting proposal are in
-  research.md. The operator sets a provisional overall budget as a guideline
-  and spending limit for planning; planning costs count toward the eventual
-  approved overall budget. Work must be resumable if a budget proves too small.
-  Resolve unknown prices and shared infrastructure; no pricing code or live
-  account tests exist.
-- Preserve completed steps and results when work pauses for budget reasons, and
-  allow resumption after an approved budget increase. Checkpoint boundaries,
-  interrupted operations and durable job persistence still need design.
+  browser-resembling transport and proxy behavior, and job persistence.
+- Verify pricing, usage fields and attributable metered infrastructure costs
+  for the actual accounts and billing routes. Implementation and live account
+  tests remain open.
 - Bai et al.'s error bars describe coding-run variability, not transferable
   prediction intervals or a defensible universal safety multiplier. The operator
   selected a workload model with three scenarios, tracking projection accuracy
   for potential future calibration, an adjustable pilot, and budget enforcement
   independent of forecasts. Detailed estimator mechanics and pilot defaults in
   research.md remain proposals and are not calibrated.
+- The [cost estimate replay](../experiments/cost-estimate-replay.md) tested
+  3-, 5-, 10-, and 20-run pilots against 542 published literature-agent cost
+  records. Across 100 splits, ten-run pilots missed held-out totals by 14.8%
+  on average in absolute terms. Twenty-run pilots missed by 10.7% and roughly
+  doubled pilot spend. For the local QASPER stage, counting planned question
+  calls reduced mean absolute total input-token error from 14.4% to 6.9%.
+  A [prospective local run](../experiments/cost-estimate-replay.md#prospective-local-validation)
+  saved the forecast before processing 121 held-out papers and recorded each
+  stage's workload. It made no API calls. The operator approved a $0.05 cap for
+  a direct OpenAI validation. The live runner still needs a project-scoped API
+  key and access to reconcile its usage against billing records. A forecast
+  comparison on a complete metered Sciencebot objective remains open.
 - A five-paper, no-model-call PDF token baseline and its reproduction script
   are in experiments/. It is a narrow convenience sample, not calibration of
   complete research objectives. Follow up with a representative pre-registered
@@ -72,8 +92,6 @@ Python is the initial implementation language.
   with source version and locations where available; Markdown is a readable
   derived view. The exact schema, coordinate reliability and converter output
   have not been selected or validated. Preserve the original PDF for checking.
-- Define cost-planning behavior for unknown or unreported usage, planning costs,
-  attributable infrastructure charges, budget enforcement, and operator review.
 - Specify source selection defaults and approval behavior, source-specific
   access policies, and how source and pricing information will be refreshed.
 - Investigate transport implementations and test fail-closed proxy routing, DNS,
@@ -82,8 +100,12 @@ Python is the initial implementation language.
 - Design and eventually validate the project-owned Sci-Hub library, including
   current source behavior, metadata and identity checks, trusted destinations,
   safe file handling, structured errors, and shared transport integration.
-- Decide the initial research task, human approval points, and whether initial
-  jobs must continue after a user disconnects. A
+- Define what evidence confirms company release through a third-party preprint
+  server and resolves borderline matches between public papers and later
+  journal articles. The [study workflow](decisions.md#first-research-objective)
+  prompts the operator when the evidence leaves a case ambiguous and records
+  the response with the paper.
+- Decide whether initial jobs must continue after a user disconnects. A
   durable local database and in-process worker are a proposal, not a final
   implementation decision.
 

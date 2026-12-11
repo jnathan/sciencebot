@@ -8,6 +8,12 @@ supporting evidence.
 **Status:** Early design. The framework and assistant have not yet been
 implemented; the capabilities below describe the intended direction.
 
+The [first research objective](docs/decisions.md#first-research-objective)
+measures how often AI-related works released by OpenAI or Anthropic appeared
+in journals with a verified peer-review process. It covers works resembling
+white papers or academic papers that either company made public from
+January 1, 2021 through the present day, inclusive.
+
 ## Intended workflow
 
 A researcher defines a **research objective** with the assistant. Before

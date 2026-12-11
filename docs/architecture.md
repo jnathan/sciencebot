@@ -75,9 +75,10 @@ claims and supporting passages, including page references where available.
   and operator input. A proposed initial implementation is a durable local
   database with an in-process worker; a separate queue service is not required
   initially.
-  Enforce an approved budget independently of the forecast, including covered
-  in-flight reservations and uncertain charges, and pause work when the next
-  operation cannot be funded under the configured policy.
+  Reserve funds before dispatch, retain attempt IDs across restarts, and apply
+  each settlement once. The objective's setting controls whether a failed
+  request with an unknown charge keeps its reservation. See the
+  [budget and recovery rules](decisions.md#budget-and-recovery-rules).
 - **Outbound networking:** route source adapters through a shared transport
   interface, with configurable direct or proxy routing, timeouts, rate limits,
   and reusable transport profiles. The interface should allow later backends.
@@ -117,9 +118,11 @@ role. The coordinator manages workflow and budget.
 ## Progress and completion
 
 Jobs may be pending, running, succeeded, failed, skipped, cancelled, or waiting
-for operator input. The approved plan defines completion: for example, planned
-searches have finished, selected papers have been processed or given a recorded
-disposition, and synthesis and citation checks have finished. An objective can
-complete with documented limitations. Completion does not imply exhaustive
-coverage or correctness. Report stage counts and dispositions rather than rely
-on a single percentage when discovery can dynamically add work.
+for operator input. When the study needs an operator decision, save the question
+and its evidence with the waiting step. Save the response with the paper record
+so processing can resume from that decision. The approved plan defines when
+planned searches, paper processing, synthesis, and citation checks are complete.
+Record a disposition for any selected paper whose processing cannot finish.
+An objective can complete with documented limitations. Completion does not imply
+exhaustive coverage or correctness. Report stage counts and dispositions rather
+than rely on a single percentage when discovery can dynamically add work.

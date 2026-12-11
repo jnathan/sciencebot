@@ -157,3 +157,70 @@ python3 experiments/cost_estimate_replay.py "$DATA_DIR" --qasper "$DATA_DIR/qasp
 The JSON output includes pilot spend, all three pilot-plus-holdout forecasts,
 and the held-out outcomes separately. The totals cover the selected pilot
 and holdout only. Unused pilot slots incur no cost in this comparison.
+
+## Prospective local validation
+
+On December 11, 2026 UTC, a [local workload runner](cost_workload_validation.py)
+saved a timestamped forecast before processing a held-out set of 121 QASPER
+papers and 427 questions. A separate run checked that scope and linked its
+observations to the SHA-256 of the saved forecast. The deterministic split used
+10 pilot papers with 46 questions and left 10 papers reserved. The pilot's
+minimum, weighted mean, and maximum workload per unit defined the low, base,
+and high scenarios. Indexing scaled by papers. Retrieval and report preparation
+scaled by the known question count.
+
+| Stage and unit | Low / base / high | Observed | Base error |
+| --- | ---: | ---: | ---: |
+| Indexing, source text tokens | 104,786 / 488,937 / 813,846 | 587,852 | −16.8% |
+| Retrieval, passages selected | 1,708 / 2,098 / 2,135 | 2,128 | −1.4% |
+| Request preparation, assembled text tokens | 170,983 / 268,026 / 370,921 | 302,462 | −11.4% |
+| Evidence report, serialized text tokens | 34,160 / 39,126 / 46,970 | 37,423 | +4.6% |
+| Quote checks, matching source locators | 427 / 427 / 427 | 427 | 0.0% |
+
+The experiment indexed published dataset text, selected passages with local
+BM25, assembled request text, and produced an extractive report. The quote
+check verified that each reported excerpt matched the dataset text at its
+locator. It measured quote integrity only. QASPER supplied the papers and
+questions in advance. The run made zero API calls and incurred zero API charges.
+It recorded local CPU time without assigning a dollar cost to the host.
+
+Use the SHA-256-pinned QASPER JSON and the SQLite and tiktoken environment
+described above. Use a fresh directory for each forecast and observation pair.
+
+```sh
+python3 experiments/cost_workload_validation.py plan "$QASPER_JSON" "$LOCAL_RUN_DIR"
+python3 experiments/cost_workload_validation.py run "$QASPER_JSON" "$LOCAL_RUN_DIR"
+```
+
+### Direct OpenAI validation
+
+The operator approved a $0.05 cap for direct OpenAI validation. The
+[live runner](cost_openai_validation.py) prepares two evidence assessments and
+one synthesis from fixed public excerpts. It uses the GPT-5.4 mini snapshot and
+explicit standard service tier. The public rates checked for this snapshot were
+$0.75 for uncached input, $0.075 for cached input, and $4.50 for output per
+million tokens. These rates provide a public-price forecast. Account billing
+must still be verified. [Model and pricing](https://developers.openai.com/api/docs/models/gpt-5.4-mini) · [Responses API](https://developers.openai.com/api/reference/resources/responses/methods/create)
+
+The runner counts the complete text inputs using the free input-count endpoint,
+saves each forecast, and reserves against the sum of uncached input plus the
+maximum output per request. It records an attempt before dispatch and stops on
+a failed request, incomplete result, missing usage, or a charge estimate outside
+the reservation. It sends no automatic retries. The comparison distinguishes
+the price derived from returned usage from a reconciled bill. [OpenAI token counting](https://help.openai.com/en/articles/4936856-understanding-and-counting-tokens)
+
+With a project-scoped OpenAI API key already in the environment, run in a new
+directory. Omit `--dispatch` for a forecast that calls the token-count endpoint
+only. Use a new directory for the paid run.
+
+```sh
+python3 experiments/cost_openai_validation.py "$LOCAL_RUN_DIR/observed.json" \
+  "$LIVE_RUN_DIR" --approved-cap 0.05 --dispatch
+```
+
+To finish the live comparison, match the recorded usage and UTC run window to
+the project's billing records. OpenAI's Usage Dashboard can be filtered by
+project, and the organization Costs API supports daily buckets and project or
+API-key grouping. A bucket containing unrelated charges cannot settle this run
+on its own. Preserve the attributable amount and any difference from the
+usage-derived estimate. [Usage Dashboard guidance](https://help.openai.com/en/articles/10478918-reviewing-api-usage-and-costs) · [Costs API](https://developers.openai.com/api/reference/resources/admin/subresources/organization/subresources/usage/methods/costs)
