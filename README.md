@@ -11,14 +11,22 @@ Sciencebot is ready to begin application implementation in Python. The repositor
 contains design documents and research prototypes. The application workflow,
 source adapters, and citation verification still await implementation.
 
-The first study will measure, for each company, what proportion of AI-related
-papers and white papers released by OpenAI or Anthropic from January 1, 2021
-through the study cutoff appeared with verifiable peer review in journals or
-in the general research tracks of conferences. A separate, broader rate also
-counts other peer-reviewed conference tracks, such as ACL Findings. Workshops
-count toward neither rate.
-The protocol is complete and defines discovery sources, version matching, and
-how to report unresolved cases. Study execution is pending. [Study protocol](docs/decisions.md#first-research-objective)
+The first study tests the operator's hypothesis. It holds that Anthropic,
+OpenAI, Meta, and Google produce AI-related papers, very few of them are
+peer-reviewed, and fewer still share enough data to be reproducible. System
+cards, policy papers, and economic reports are excluded. For each company and
+release year from January 1, 2021 to the study cutoff, the study will measure
+what share of papers appeared with verifiable peer review in journals or the
+general research tracks of conferences. A separate, broader rate also counts
+other peer-reviewed conference tracks, such as ACL Findings. Workshops count
+toward neither rate. The study predicts that each company's peer-review rate
+is below 15%, and that fewer papers make their code, data, and models fully
+available. Artifact availability is checked only; no results are reproduced.
+Only the 2021 to 2024 release years, each followed for at least two years,
+count toward the verdict. A browser check of the Meta sources and of Google's
+coverage before 2023, an audit of study decisions, and a frozen codebook
+remain before discovery can start.
+[Study protocol](docs/decisions.md#first-research-objective)
 
 The SQLite budget and recovery prototype passed all 15 tests. A live Vercel
 AI Gateway charge was reconciled after restart, and repeating the lookup left

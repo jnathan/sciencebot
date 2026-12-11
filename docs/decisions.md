@@ -29,24 +29,62 @@ as proposals remain open to validation.
 
 ## First research objective
 
-On 2026-12-11, the operator chose to **measure the proportion of AI-related
-papers made public by OpenAI or Anthropic that have been published in
-peer-reviewed journals or the general research tracks of peer-reviewed
-conferences**. This **primary publication rate** tests the operator's
-hypothesis. A separately reported **broader publication rate** also counts
-other peer-reviewed conference tracks to stress-test that result; see
-[qualifying and secondary venues](#venue-lookups-and-version-matching).
-The public-release window runs from **January 1, 2021
-through the study cutoff**, inclusive. Fix the end date at the start of the
-study and record it with the reported rates. The cutoff would be December 11,
-2026 if the study started on the date of this protocol update.
+### Hypothesis
 
-Include any AI-related document either organization made publicly available
-that resembles a white paper or an academic paper. Academic-style features
-include LaTeX-style formatting, figures, formulas, and citations. Assess the
-document as a whole, including technical reports, preprints, and web publications
-that read like either kind of paper. Every eligible paper belongs in the
-denominator.
+On 2026-12-11, the operator stated the hypothesis under test:
+
+> Major AI companies (Anthropic, OpenAI, Meta, Google) produce AI-related
+> papers (read to exclude system cards, policy papers, and economic reports)
+> and very few of them are subject to peer review. Fewer yet share enough data
+> to be reproducible.
+
+The study therefore measures two outcomes for each company:
+
+1. **Peer review.** The proportion of eligible papers published in
+   peer-reviewed journals or the general research tracks of peer-reviewed
+   conferences. This **primary publication rate** tests the first part of the
+   hypothesis. A separately reported **broader publication rate** also counts
+   other peer-reviewed conference tracks to stress-test that result; see
+   [qualifying and secondary venues](#venue-lookups-and-version-matching).
+2. **Reproducibility.** The proportion of eligible papers whose
+   [research artifacts are fully available](#artifact-availability). This
+   tests the second part.
+
+The operator set these predictions on 2026-12-11:
+
+- **P1.** Each company's primary publication rate is **below 15%**.
+- **P2.** Each company's full-artifact-availability rate is lower than its
+  primary publication rate.
+
+Evaluate each prediction per company and per [release-year cohort](#release-year-cohorts).
+Unresolved works make each rate a range. The lower bound counts every
+unresolved work as not published (or not available), and the upper bound
+counts every one as published (or available). P1 is **supported** for a
+cohort when the upper bound is below 15%. It is **contradicted** when the
+lower bound is 15% or more. Otherwise it is **inconclusive**. Apply the same
+logic to P2 by comparing the two ranges.
+
+Recent cohorts have had less time for review. Only cohorts followed for at
+least **24 months after the end of their release year** count toward the
+verdict on P1 and P2. With a December 2026 cutoff, these are the **2021 to
+2024 cohorts**. Report later cohorts descriptively. The operator decided this
+on 2026-12-11.
+
+The public-release window runs from **January 1, 2021 through the study
+cutoff**, inclusive. Fix the end date at the start of the study and record it
+with the reported rates. The cutoff would be December 11, 2026 if the study
+started on the date of this protocol update.
+
+### Companies and attribution
+
+The study covers four companies. Each includes its research divisions,
+including names used during the release window:
+
+- **Anthropic.**
+- **OpenAI.**
+- **Google**, including Google Research, Google DeepMind, and the former
+  DeepMind and Google Brain.
+- **Meta**, including FAIR, Meta AI, and Facebook AI.
 
 Attribute a release to a company when the paper appears on its official
 website or in a public Git repository clearly associated with the company.
@@ -57,32 +95,95 @@ Record the release URL and date, plus evidence of the repository's corporate
 association when needed. Use the earliest qualifying release date for each
 company. If the available date evidence straddles a study boundary, leave
 eligibility unresolved. Use third-party preprint records to help trace versions.
-Attribute the work to both companies only when there is a qualifying release
-of the same work for each company.
+Attribute a work to more than one company only when there is a qualifying
+release of the same work for each company.
+
+### Eligibility
+
+Include AI-related research papers that a covered company made publicly
+available: documents that present research methods together with experiments,
+analysis, or theoretical results. Academic-style features include LaTeX-style
+formatting, figures, formulas, and citations. Assess the document as a whole,
+including preprints, research technical reports, and web publications that
+read like research papers. Every eligible paper belongs in the denominator.
+
+Exclude **system cards and model cards, policy papers, and economic reports**,
+following the hypothesis. Treat technical reports that accompany a model or
+product launch, such as the GPT-4 Technical Report, as system cards and
+exclude them. The operator decided this on 2026-12-11. Record each excluded
+candidate with its release URL and the reason for exclusion, so the
+exclusions can be audited. Send borderline cases to the operator.
+
+### Artifact availability
+
+Check whether artifacts are available. **Do not attempt to reproduce
+results.** For each eligible work, assess every artifact that its main results
+depend on:
+
+- **Code**: training, inference, or analysis code.
+- **Data**: datasets, or evaluation sets the authors created or modified.
+- **Model**: trained weights, or access to the model the results depend on.
+
+Rate each artifact as **available** (public, or obtainable through a
+documented access process), **partial**, **not available**, or **not
+applicable**. Record the link and access date for each available artifact. A
+work has **full artifact availability** when every applicable artifact is
+available. For the model, record whether the weights are downloadable or the
+model can be reached only through an API. Report a stricter rate that
+excludes API-only access, because hosted models can change or be withdrawn.
+
+### Release-year cohorts
+
+Peer review takes time, so recent releases have had less opportunity to be
+published. Assign each eligible work to a **release-year cohort** by its
+earliest qualifying release date for that company. Report every rate per
+company and per cohort, with the follow-up time from the end of each cohort
+to the cutoff. Compare companies within the same cohort, not across cohorts.
+For each verified publication, record the interval between the company release
+and the qualifying date, and report the distribution of these intervals by
+cohort. A rate pooled over all years may accompany the cohort rates but must
+not replace them.
 
 ### Discovery sources and stopping rules
 
-Start Anthropic discovery at its [research index](https://www.anthropic.com/research)
-and OpenAI discovery at its [publication index](https://openai.com/research/index/publication/).
+Start discovery for each company at its primary listing:
+
+| Company | Primary listing |
+| --- | --- |
+| Anthropic | [Research index](https://www.anthropic.com/research) |
+| OpenAI | [Publication index](https://openai.com/research/index/publication/) |
+| Google | [Google Research publications](https://research.google/pubs/), [Google DeepMind publications](https://deepmind.google/research/publications/), and [Google AI research](https://ai.google/research/) |
+| Meta | [Facebook AI Research publications](https://research.facebook.com/publications/research-area/facebook-ai-research/?s), [Meta AI search](https://ai.meta.com/global_search/), and [Meta AI research](https://research.meta.ai/) |
+
 Open each candidate's release page and follow links to the underlying paper
 when present. Record the official release URL and the full-text URL separately.
 If an entry has no separate paper link, assess the page itself under the same
-eligibility criteria for paper-style web publications.
+eligibility criteria for paper-style web publications. Record every source
+that surfaced each work.
 
-1. **Cover the official listings.** For Anthropic, also screen its [newsroom](https://www.anthropic.com/news),
-   [Alignment Science archive](https://alignment.anthropic.com/),
-   [Economic Index research listings](https://www.anthropic.com/economic-index)
-   and [Transformer Circuits archive](https://transformer-circuits.pub/). For
-   OpenAI, also screen the [unfiltered research index](https://openai.com/research/index/)
-   and [newsroom](https://openai.com/news/). Follow official links to
-   paper repositories and linked research archives. Follow pagination or
-   “Load more” through the available items in the study window. Stop at the
-   lower date bound only when the listing shows a reliable descending date
-   order and the page being screened has crossed that bound. Otherwise continue
-   to the end of the listing. Inspect pinned items separately.
-2. **Cover official Git releases.** Enumerate the public repositories, including
-   archived repositories, in the verified [Anthropic](https://github.com/anthropics)
-   and [OpenAI](https://github.com/openai) organizations. Check each README
+1. **Cover the official listings.** Also screen these listings:
+   - Anthropic: [newsroom](https://www.anthropic.com/news),
+     [Alignment Science archive](https://alignment.anthropic.com/), and
+     [Transformer Circuits archive](https://transformer-circuits.pub/).
+   - OpenAI: [unfiltered research index](https://openai.com/research/index/)
+     and [newsroom](https://openai.com/news/).
+   - Google: [Google Research blog](https://research.google/blog/) and
+     [Google DeepMind blog](https://deepmind.google/blog/).
+   - Meta: [Meta AI blog](https://ai.meta.com/blog/).
+
+   Follow official links to paper repositories and linked research archives.
+   Follow pagination or “Load more” through the available items in the study
+   window. Stop at the lower date bound only when the listing shows a reliable
+   descending date order and the page being screened has crossed that bound.
+   Otherwise continue to the end of the listing. Inspect pinned items
+   separately.
+2. **Cover official Git releases.** Enumerate the public repositories,
+   including archived repositories, in the verified
+   [anthropics](https://github.com/anthropics) and
+   [openai](https://github.com/openai) GitHub organizations. For Google and
+   Meta, do not enumerate GitHub organizations; their central publication
+   repositories are the primary sources. Follow repository links from their
+   release pages instead. Check each README
    and releases page, and look for names or paths containing `paper` or
    `report` in the default-branch file tree. Open candidate artifacts and links.
    Include other repositories linked as company repositories by official pages.
@@ -90,8 +191,10 @@ eligibility criteria for paper-style web publications.
    Stop after the repository list and candidate-bearing release pages are
    exhausted, using the same date rule for dated listings.
 3. **Check for gaps in the listings.** For each calendar year in scope, use
-   the same web search engine to search `site:anthropic.com` and `site:openai.com` with
-   `"read the paper" OR "technical report" OR "working paper"` and run a
+   the same web search engine to search each company domain (`anthropic.com`,
+   `openai.com`, `research.google`, `deepmind.google`, `ai.google`,
+   `ai.meta.com`, `research.facebook.com`, and `research.meta.ai`) with
+   `"read the paper" OR "technical report" OR "working paper"`, and run a
    separate `filetype:pdf` query. Limit the searches to the year under review
    and screen up to the first 20 distinct results per query. Use dates found
    in release records to make eligibility decisions. Record source, query
@@ -99,18 +202,59 @@ eligibility criteria for paper-style web publications.
    Pause or resume from the last completed listing page. Report any source or
    date range that remains unsearched or inaccessible as a coverage gap.
 
+**Google and Meta sources.** The operator chose the three Google and three
+Meta sources in the table on 2026-12-11. Screen every AI-related entry in
+each source. Deduplicate entries within a company using the
+[version-matching rules](#venue-lookups-and-version-matching), and record
+every source that listed each work. A check that day found the following; see
+[research notes](research.md#google-and-meta-discovery-sources).
+
+- **Google Research publications** is a database of 11,912 entries covering
+  every Google research area, not only AI. Its year filter shows 4,825
+  entries for 2021 through 2026. Entries are dated by venue or publication
+  year, not release date, so take each work's release date from its release
+  record or earliest preprint. The database includes items marked "to appear"
+  and "under review". Whether it includes DeepMind and Google DeepMind papers
+  has not been checked.
+- **Google DeepMind publications** is a curated listing of about 270 entries.
+  It reaches back only to August 2023.
+- **Google AI research** is a showcase page that links to Google and DeepMind
+  blog posts, not a dated publication list.
+- **Meta AI research** (`research.meta.ai`) lists dated posts from October
+  2026 onward. Its "Publications" link leads to
+  `ai.meta.com/results/?content_types[0]=publication`.
+- The **Facebook AI Research publications** and **Meta AI search** URLs, and
+  the publications results page, returned HTTP 400 error pages to non-browser
+  requests. Their contents and date depth are unverified and need a
+  browser-resembling client.
+
+**Listing bias.** A database that lists papers by their accepted venue
+favors published work and would inflate a company's rate compared with the
+OpenAI and Anthropic indexes, which mainly list company releases. Report rates
+by discovery source as well as overall, and treat a difference between sources
+as a possible sign of this bias.
+
 ### Venue lookups and version matching
 
 A **qualifying venue** is a peer-reviewed journal or the general research
-track of a peer-reviewed conference. The general research track includes its
-long and short papers, whatever the presentation format (oral, spotlight, or
-poster). Qualifying venues determine the primary publication rate.
+track of a peer-reviewed conference, and it must be
+[independently indexed](#independent-indexing). The general research track
+includes its long and short papers, whatever the presentation format (oral,
+spotlight, or poster). Qualifying venues determine the primary publication rate.
 
 A **secondary venue** is any other conference track that reviews full papers
 and publishes accepted papers in the venue's official archival record, such as
 the NeurIPS Datasets and Benchmarks track, ACL Findings, or an industry track.
-Secondary venues count only toward the broader publication rate, which also
-includes every primary-rate publication.
+Secondary venues must also be independently indexed. They count only toward
+the broader publication rate, which also includes every primary-rate
+publication.
+
+<a id="independent-indexing"></a>A venue is **independently indexed** when a journal is listed in
+[DOAJ](https://doaj.org/), Scopus, Web of Science, or MEDLINE, or when the
+conference proceedings are indexed in [DBLP](https://dblp.org/) or the
+[ACL Anthology](https://aclanthology.org/). This guards against predatory
+venues. Send a venue that fails this check to the operator. The operator
+adopted this requirement on 2026-12-11.
 
 Neither rate counts workshop papers (with or without proceedings),
 demonstrations, extended abstracts, tutorials, doctoral or student tracks, or
@@ -177,7 +321,8 @@ result only when the venue version followed the company release and the
 comparison establishes a revision of the same work.
 
 1. **Count public papers and measure peer-reviewed publication.** For each
-   organization, count distinct eligible works in the release window. Report
+   company and [release-year cohort](#release-year-cohorts), count distinct
+   eligible works. Report
    how many have a verified publication in a qualifying venue by the cutoff,
    as a count and as a proportion of all eligible works. This is the primary
    publication rate. Report the broader publication rate the same way, adding
@@ -230,8 +375,8 @@ each named secondary track. When a work has more than one verified
 publication, count it once: under a qualifying venue rather than a secondary
 venue, and then under the earliest qualifying date. List the work's other
 publications with it. Report workshop and other non-counting appearances
-separately. Count a work released by both companies once per company and once
-in a pooled rate if one is reported.
+separately. Count a work released by more than one company once per company
+and once in a pooled rate if one is reported.
 
 Report the number of distinct public papers with a confirmed revised published
 version and the number with an uncertain match. Report them separately for
@@ -242,6 +387,63 @@ Finish the study when each planned search has reached its stopping rule or
 has a documented access gap, every candidate has an eligibility disposition,
 and every eligible work has a publication disposition. A pause with planned
 work remaining yields a partial report with a saved checkpoint for resumption.
+
+### Study integrity
+
+- **Software review.** The operator reviews generated code and uses other
+  LLMs adversarially to review it. Decided on 2026-12-11.
+- **LLM disclosure.** Sciencebot uses LLMs through provider APIs and is meant
+  to work with any inference engine, not only Claude. The report must disclose
+  this. For each automated eligibility, matching, venue, or artifact decision,
+  record the provider, model, and model version used. Decided on 2026-12-11.
+  Claude is made by Anthropic, one of the studied companies, so also record
+  when a decision about a company's work was made with that company's model.
+- **Scope statement.** The report must state that the study measures research
+  the companies publicized through their own channels, not all research by
+  their employees. Decided on 2026-12-11.
+
+### Open study decisions
+
+Settle these before discovery starts. Commit the settled protocol so that its
+timestamp predates data collection.
+
+- **Google and Meta source depth.** Verify in a browser that the Meta sources
+  reach back to January 2021. Check whether the Google Research database
+  covers DeepMind and Google Brain before the August 2023 merger. If either
+  check fails, add archived or legacy listings before discovery.
+- **Audit of study decisions.** Code review checks the software, not the
+  eligibility, matching, and venue decisions it records. Proposed: have a
+  person or an adversarial LLM from a different provider independently
+  re-code a random sample, report agreement, and check every positive. Also
+  validate search sensitivity on works known to be published.
+- **Archived listings.** Proposed: check Internet Archive snapshots of the
+  listings for removed releases.
+- **Codebook freeze.** Write the [study codebook](#study-codebook), pilot it,
+  and freeze it.
+
+### Study codebook
+
+The eligibility and matching rules above still leave room for judgment. Before
+discovery, write a codebook in `docs/` that gives, for each decision, a
+definition, decision rules, and worked examples of inclusion, exclusion, and
+borderline cases:
+
+1. Whether a document is AI-related.
+2. Research paper versus system card, model card, launch technical report,
+   policy paper, or economic report.
+3. Company attribution, including collaborations and corporate renames.
+4. Release date when sources disagree.
+5. Version matching and content matching.
+6. Venue tier: a table of the conferences expected to appear, listing their
+   general and secondary tracks by year, and the index that qualifies each.
+7. Ratings for each artifact type.
+
+Then pilot the codebook on a stratified set of about 30 candidates across the
+four companies and several cohorts. Have the coders listed under the decision
+audit apply it independently. Revise the unclear rules and repeat until
+agreement is acceptable. Freeze the codebook and the fixed cutoff date in a
+tagged commit before main discovery. After the freeze, record any change as a
+dated amendment with its rationale, and re-code the works it affects.
 
 ## First-version document extraction
 

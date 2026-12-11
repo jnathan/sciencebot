@@ -577,6 +577,73 @@ entries with several category labels and a “Load more” control. The [LifeVal
 release](https://openai.com/index/lifeval/) appeared in the index and linked
 to the [full preprint on arXiv](https://arxiv.org/abs/2611.06687).
 
+### Google and Meta discovery sources
+
+The study [expanded to Google and Meta](decisions.md#companies-and-attribution)
+on 2026-12-11. That day, unauthenticated HTTP requests to each listing in the
+[discovery protocol](decisions.md#discovery-sources-and-stopping-rules) returned
+HTTP 200. The former DeepMind blog URL (`deepmind.google/discover/blog/`) now
+redirects to `deepmind.google/blog/`. These checks confirmed only that each
+page responded. They did not examine page contents, pagination, or how far
+back the listings reach.
+
+The public GitHub API reported the following for the organizations:
+
+| Organization | Verified | Public repositories | Linked site |
+| --- | --- | --- | --- |
+| `google` | yes | 2,964 | opensource.google |
+| `google-research` | no | 377 | research.google |
+| `google-deepmind` | no | 472 | deepmind.com |
+| `deepmind` | no | 0 | github.com/google-deepmind |
+| `facebookresearch` | yes | 1,498 | opensource.fb.com |
+| `meta-llama` | no | 12 | llama.meta.com |
+
+The `deepmind` organization has no public repositories and points to
+`google-deepmind`. The `google` organization mostly holds software unrelated
+to research. The operator chose central publication repositories over GitHub
+enumeration for Google and Meta.
+
+A follow-up check of the central listings on 2026-12-11 fetched them with
+`curl`. It did not use the application transport.
+
+- **Google Research publications.** The page reported "1 - 15 of 11912
+  publications". Its year filter listed 1,028 entries for 2021, 886 for 2022,
+  829 for 2023, 713 for 2024, 671 for 2025, 698 for 2026, and 11 already for
+  2027. The first page included a privacy paper and a robotics survey as well
+  as ML papers. Entries showed venues such as "Proceedings on Privacy
+  Enhancing Technologies (2027)", "(to appear)", and "Under review with …".
+  Several entries had only a year, with no venue.
+- **Google DeepMind publications.** Server-rendered pages under
+  `/research/publications/page/N/` hold 30 dated entries each. Page 10 held
+  two entries dated 1 August 2023, and page 11 was empty. Page 2 jumped from
+  15 February 2026 to 26 April 2025, which suggests a curated selection rather
+  than a complete record. Entries mixed research papers with essays such as
+  "Economic Policy for AGI" and "Visual General Intelligence: A White Paper".
+- **Meta AI research publications.** Both a minimal and a browser-like
+  `User-Agent` received a 1.5 KB "Error" page. The listing was not examined.
+
+The operator then chose three sources per company, and each was fetched with
+a browser-like `User-Agent`:
+
+- `https://ai.google/research/` returned HTTP 200. It is a showcase page
+  linking to `blog.google` and `deepmind.google/blog` posts, with no dated
+  publication list.
+- `https://research.meta.ai/` returned HTTP 200. It showed dated Meta
+  Superintelligence Labs posts from October 2 to December 11, 2026, such as
+  "PSIVal: Measuring Personal Superintelligence Over Long Horizons". Its
+  "Publications" link points to
+  `https://ai.meta.com/results/?content_types[0]=publication`.
+  `research.meta.ai/publications` returned 404.
+- Three URLs returned an HTTP 400 page titled "Error":
+  `https://research.facebook.com/publications/research-area/facebook-ai-research/?s`,
+  `https://ai.meta.com/global_search/`, and the `ai.meta.com/results`
+  publications URL. They need checking in a browser.
+
+These counts come from one fetch of each page. The check did not establish
+whether the Google Research database includes DeepMind papers, how its year
+is assigned, or whether earlier DeepMind and Google Brain listings survive in
+archives.
+
 ### Other release and version examples
 
 - The July 22, 2025 Anthropic release of *Subliminal Learning* links to the

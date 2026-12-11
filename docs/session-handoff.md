@@ -6,28 +6,35 @@ prototypes. The application framework, transport, retrieval, and citation
 verification components still await implementation.
 
 The operator selected the [first research objective](decisions.md#first-research-objective)
-on 2026-12-11. Include any AI-related work resembling a white paper or an
-academic paper that OpenAI or Anthropic made public from January 1, 2021
-through the cutoff fixed at the start of the study, inclusive.
-Official company websites and public Git repositories clearly associated with
-the companies count as release channels. Start Anthropic discovery at its
-[research index](https://www.anthropic.com/research) and OpenAI discovery at its
-[publication index](https://openai.com/research/index/publication/). Follow links
-on candidate release pages to the underlying papers. Report the total eligible
-works and the proportion published in journals or conference general research
-tracks with clear evidence of peer review for the relevant type of article.
-That primary rate tests the operator's hypothesis. A separate broader rate also
-counts other peer-reviewed archival conference tracks, such as NeurIPS Datasets
-and Benchmarks or ACL Findings. Workshops count toward neither rate. A
-conference paper counts once an official record of its acceptance is public by
-the cutoff. Open-access venues qualify under that standard. Check every paper for a version
-and look for the latest verifiable copy when multiple versions appear to exist.
-Look for later journal or conference papers reporting substantially the same research, record
-the evidence linking versions, and count each work once across release channels
-and versions. The protocol specifies [discovery coverage and stopping rules](decisions.md#discovery-sources-and-stopping-rules),
-[venue lookups and matching evidence](decisions.md#venue-lookups-and-version-matching),
+on 2026-12-11 and stated its [hypothesis](decisions.md#hypothesis) the same
+day. Anthropic, OpenAI, Meta, and Google produce AI-related papers. Very few
+are peer-reviewed, and fewer still share enough data to be reproducible.
+System cards, policy papers, and economic reports are
+[excluded](decisions.md#eligibility). The study covers releases from January 1,
+2021 through the cutoff fixed at its start. Official company websites and
+associated public Git repositories count as release channels. The protocol
+lists [discovery sources for all four companies](decisions.md#discovery-sources-and-stopping-rules).
+Report rates per company and per [release-year cohort](decisions.md#release-year-cohorts),
+so recent releases with little time for review are not compared with older ones.
+The primary rate counts journals and conference general research tracks. A
+broader rate also counts other peer-reviewed archival tracks. Workshops count
+toward neither rate. A conference paper counts once an official record of its
+acceptance is public by the cutoff. The protocol also specifies
+[venue lookups and version matching](decisions.md#venue-lookups-and-version-matching)
 and [publication status rules](decisions.md#peer-review-verification-and-reporting).
-Study execution is pending.
+Predictions: each company's primary rate is below 15% (P1), and its rate of
+full artifact availability is lower still (P2). Both are judged per cohort,
+using bounds that cover unresolved works. Launch technical reports count as
+system cards. Venues must be independently indexed. Artifact availability is
+checked without reproduction. Only the 2021 to 2024 cohorts count toward the
+verdict. The operator chose three central sources each for Google and Meta,
+to be deduplicated; GitHub is enumerated only for OpenAI and Anthropic.
+**Discovery is blocked on the
+[open study decisions](decisions.md#open-study-decisions)**: a browser check
+of the Meta sources, which returned HTTP 400 to automated requests, and of
+Google's coverage before the August 2023 merger; an audit of study decisions;
+archived listings; and a pilot and freeze of the
+[codebook](decisions.md#study-codebook).
 The agreed direction and open design choices are in [decisions.md](decisions.md),
 component boundaries in
 [architecture.md](architecture.md), and source research and candidate reviews
@@ -152,8 +159,10 @@ read-only reconciliation. The local test baseline runs without credentials.
 - Design and eventually validate the project-owned Sci-Hub library, including
   current source behavior, metadata and identity checks, trusted destinations,
   safe file handling, structured errors, and shared transport integration.
-- Run the publication study under the [completed protocol](decisions.md#first-research-objective).
-  Start the discovery log with the cutoff, then collect release and venue
+- Settle the [open study decisions](decisions.md#open-study-decisions), then
+  run the publication study under the [protocol](decisions.md#first-research-objective).
+  Verify that the Google and Meta listings reach back to January 2021,
+  including the former DeepMind, Google Brain, and Facebook AI. Start the discovery log with the cutoff, then collect release and venue
   evidence and record unresolved cases. The [release examples](research.md#publication-study-release-examples)
   document version histories, a preprint-to-journal match, and cases of
   cross-company collaboration. No conference case has been spot-checked yet.
