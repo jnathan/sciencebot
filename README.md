@@ -5,14 +5,21 @@ framework for scientific literature. Its goal is to help researchers discover,
 retrieve, process, and analyze papers, then produce findings linked to their
 supporting evidence.
 
-**Status:** Early design. The framework and assistant have not yet been
-implemented; the capabilities below describe the intended direction.
+## Project status
 
-The [first research objective](docs/decisions.md#first-research-objective)
-measures how often AI-related works released by OpenAI or Anthropic appeared
-in journals with a verified peer-review process. It covers works resembling
-white papers or academic papers that either company made public from
-January 1, 2021 through the present day, inclusive.
+Sciencebot is ready to begin application implementation in Python. The repository
+contains design documents and research prototypes. The application workflow,
+source adapters, and citation verification still await implementation.
+
+The first study will measure, for each company, what proportion of AI-related
+papers and white papers released by OpenAI or Anthropic from January 1, 2021
+through the study cutoff appeared in journals with verifiable peer review.
+The protocol is complete and defines discovery sources, version matching, and
+how to report unresolved cases. Study execution is pending. [Study protocol](docs/decisions.md#first-research-objective)
+
+The SQLite budget and recovery prototype passed all 15 tests. A live Vercel
+AI Gateway charge was reconciled after restart, and repeating the lookup left
+the balance unchanged. [Validation report](docs/research.md#objective-4-functional-validation)
 
 ## Intended workflow
 

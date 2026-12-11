@@ -12,9 +12,11 @@ as proposals remain open to validation.
   retrieval, processing, and analysis are in scope.
 - Separate discovery from full-text retrieval and use replaceable source
   adapters. Preserve source provenance, evidence links, and limitations.
-- Make source selection configurable, with an assistant-guided mode that can
-  analyze the question and suggest sources. Approval behavior and defaults for
-  that mode remain to be specified.
+- Use the operator's research objective to choose discovery sources, formulate
+  queries, and screen papers for possible inclusion. Record the scope and
+  inclusion criteria in the research plan. Make source selection configurable,
+  with an assistant-guided mode that can suggest sources. Approval behavior
+  and defaults for that mode remain to be specified.
 - Minimize token use by favoring deterministic operations where appropriate,
   using focused model calls, storing intermediate results outside model context,
   and reusing valid prior work. Cache reuse must account for dependencies such as
@@ -30,8 +32,9 @@ as proposals remain open to validation.
 On 2026-12-11, the operator chose to **measure the proportion of AI-related
 papers made public by OpenAI or Anthropic that have been published in
 peer-reviewed journals**. The public-release window runs from **January 1, 2021
-through the present day**, inclusive. As of this protocol update, the cutoff
-is December 11, 2026. Record the cutoff date with the reported rate.
+through the study cutoff**, inclusive. Fix the end date at the start of the
+study and record it with the reported rate. The cutoff would be December 11,
+2026 if the study started on the date of this protocol update.
 
 Include any AI-related document either organization made publicly available
 that resembles a white paper or an academic paper. Academic-style features
@@ -40,17 +43,100 @@ document as a whole, including technical reports, preprints, and web publication
 that read like either kind of paper. Every eligible paper belongs in the
 denominator.
 
-A paper available directly from a company website or a company-owned public
-source-code repository counts as a release by that company. For a paper on a
-third-party preprint server, record any evidence that the company made it public
-and flag unclear cases for review. Record the release URL and date.
+Attribute a release to a company when the paper appears on its official
+website or in a public Git repository clearly associated with the company.
+An official release page that presents the work as company research and links
+to the full paper establishes the release channel, including when the linked
+copy is hosted elsewhere. Treat references in other work as discovery leads.
+Record the release URL and date, plus evidence of the repository's corporate
+association when needed. Use the earliest qualifying release date for each
+company. If the available date evidence straddles a study boundary, leave
+eligibility unresolved. Use third-party preprint records to help trace versions.
+Attribute the work to both companies only when there is a qualifying release
+of the same work for each company.
 
-Count a work as peer reviewed only when it appears in a journal whose peer-review
-process for that type of article can be confirmed. Open-access journals qualify
-under the same rule. Save the journal article's URL or DOI and the evidence for
-the journal's review process, such as its editorial policy or a published
-review history. Mark the publication status unresolved when the review process
-cannot be confirmed.
+### Discovery sources and stopping rules
+
+Start Anthropic discovery at its [research index](https://www.anthropic.com/research)
+and OpenAI discovery at its [publication index](https://openai.com/research/index/publication/).
+Open each candidate's release page and follow links to the underlying paper
+when present. Record the official release URL and the full-text URL separately.
+If an entry has no separate paper link, assess the page itself under the same
+eligibility criteria for paper-style web publications.
+
+1. **Cover the official listings.** For Anthropic, also screen its [newsroom](https://www.anthropic.com/news),
+   [Alignment Science archive](https://alignment.anthropic.com/),
+   [Economic Index research listings](https://www.anthropic.com/economic-index)
+   and [Transformer Circuits archive](https://transformer-circuits.pub/). For
+   OpenAI, also screen the [unfiltered research index](https://openai.com/research/index/)
+   and [newsroom](https://openai.com/news/). Follow official links to
+   paper repositories and linked research archives. Follow pagination or
+   “Load more” through the available items in the study window. Stop at the
+   lower date bound only when the listing shows a reliable descending date
+   order and the page being screened has crossed that bound. Otherwise continue
+   to the end of the listing. Inspect pinned items separately.
+2. **Cover official Git releases.** Enumerate the public repositories, including
+   archived repositories, in the verified [Anthropic](https://github.com/anthropics)
+   and [OpenAI](https://github.com/openai) organizations. Check each README
+   and releases page, and look for names or paths containing `paper` or
+   `report` in the default-branch file tree. Open candidate artifacts and links.
+   Include other repositories linked as company repositories by official pages.
+   Use release tags and public file history to date or recover candidates.
+   Stop after the repository list and candidate-bearing release pages are
+   exhausted, using the same date rule for dated listings.
+3. **Check for gaps in the listings.** For each calendar year in scope, use
+   the same web search engine to search `site:anthropic.com` and `site:openai.com` with
+   `"read the paper" OR "technical report" OR "working paper"` and run a
+   separate `filetype:pdf` query. Limit the searches to the year under review
+   and screen up to the first 20 distinct results per query. Use dates found
+   in release records to make eligibility decisions. Record source, query
+   and filters, access date, coverage, and any failures or result limits.
+   Pause or resume from the last completed listing page. Report any source or
+   date range that remains unsearched or inaccessible as a coverage gap.
+
+### Journal lookups and version matching
+
+For each eligible work, inspect the company release, repository records, and
+any preprint version history for links, journal references, and identifiers.
+Look up DOI relations and search by title and first-author surname in
+[Crossref](https://www.crossref.org/documentation/retrieve-metadata/rest-api/)
+and [Semantic Scholar](https://api.semanticscholar.org/api-docs/graph). If either
+the journal publication or later-revision outcome remains open, run web
+searches for each known title with the first-author surname, then for a
+distinctive term from the work with an author surname and `journal`. Use the
+company name when individual authors are unavailable. Inspect up to 20
+distinct results per ranked query and follow direct version links and candidate
+DOIs found in the inspected records. Stop when the evidence verifies both the
+journal publication and a later revised version, or when the planned lookups
+and review of plausible candidates are complete. Log attempted queries and any
+access or coverage gaps by work.
+
+- **Explicit version link.** Accept a publisher or preprint record, DOI
+  registry relation such as `is-preprint-of`, or an author statement in either
+  text that explicitly identifies one version as a version of the other. Verify
+  that the link identifies the candidate work and that the contents agree on
+  the central contribution. Resolve contradictory evidence before counting it.
+- **Content match.** In the absence of an explicit link, verify that the
+  central contribution carries over and record at least two distinct,
+  independently identifiable details from the texts, such as a distinctive
+  method combined with a specific experiment, result, figure, or dataset setup.
+  Title similarity, overlapping authors, author order, and references identify
+  candidates. For borderline cases, examine the full text of both versions,
+  record the sections that justify the match, and send unclear cases to the
+  operator. A version can preserve the original study and add an experiment.
+  A follow-up that applies the original method to a new question is a separate
+  work.
+
+### Peer-review verification and reporting
+
+Verify that the publisher issued the article in a journal by the cutoff and
+record the online publication date, article type, URL or DOI, and evidence of
+peer review. Accept an article-level review statement or a journal policy
+that clearly applies to that article type when it was published. Open-access
+journals qualify under the same standard. A journal publication by the cutoff
+can count toward the publication rate even if it predates the company release.
+Count toward the later-revision result only when the journal version followed
+the company release and the comparison establishes a revision of the same work.
 
 1. **Count public papers and measure peer-reviewed publication.** For each
    organization, count distinct eligible works in the release window. Report
@@ -58,20 +144,19 @@ cannot be confirmed.
    a count and as a proportion of all eligible works. Report unresolved
    publication statuses alongside the rate.
 2. **Trace publicly released papers to later peer-reviewed journal articles.**
-   If the same paper appears in several places, retain each release source
-   under one work.
+   Check every paper for a version identifier or revision date. If multiple
+   versions appear to exist, search for the most recent one using dated copies,
+   preprint version histories, or public Git history. Select the most recent
+   verifiable version available by the study cutoff for analysis and cite the
+   exact copy used. Record each known version's URL, date, and identifier when
+   available, and group confirmed versions and copies under one work. Retain
+   the date of the original qualifying company release. Record evidence of
+   unavailable versions, including any newer version than the one used, and
+   leave uncertain matches open for review.
    Look for later journal articles that report substantially the same research
    after revision, even when titles, author lists or results have changed.
-   Record the journal version, its publication date, the evidence of peer
-   review, and what was retained or changed from the earlier public version.
-   A direct version link can support a match. Use title similarity, author
-   overlap, the relative order of shared authors, and references to identify
-   candidates. Compare the abstracts first, then check the full text when
-   needed to establish whether the central contribution and distinctive
-   methods, experiments or findings carry over. A journal article that
-   preserves the original study and adds an experiment can count as a revised
-   version. A follow-up that uses the earlier method to answer a new question
-   leaves the original work's peer-reviewed count unchanged.
+   Record the journal version and what was retained or changed from the
+   earlier public version.
 3. **Ask the operator to resolve ambiguous cases.** Apply this step whenever
    the available evidence leaves eligibility, journal peer review, or a
    version match unclear. Show the operator the paper, the relevant source
@@ -82,17 +167,23 @@ cannot be confirmed.
 
 Report unresolved eligibility cases separately from the confirmed eligible
 works. Keep confirmed eligible works with unresolved publication status in the
-denominator.
+denominator. Give each eligible work one publication disposition. Use **verified
+peer-reviewed journal publication** for a confirmed match with verified review
+and a journal publication date by the cutoff. Use **no qualifying journal article
+found** after completing the planned search and resolving all plausible
+candidates. Use **unresolved** when a plausible candidate could not be verified
+or a required lookup could not be completed. Report these dispositions and
+source coverage with each company's rate. Count a work released by both companies
+once per company and once in a pooled rate if one is reported.
 
 Report the number of distinct public papers with a confirmed revised journal
-version and the number with an uncertain match. A newly confirmed version adds one work to
-the peer-reviewed count if that work was previously unresolved. A work
-already counted as peer reviewed can also appear in the second step.
-Count each work once in the overall rate and keep the original denominator.
+version and the number with an uncertain match. Use the same denominator for
+the publication rate as journal matches are resolved.
 
-The protocol still needs a threshold for confirming company release through a
-third-party preprint server and for confirming a revised journal version in a
-borderline case.
+Finish the study when each planned search has reached its stopping rule or
+has a documented access gap, every candidate has an eligibility disposition,
+and every eligible work has a publication disposition. A pause with planned
+work remaining yields a partial report with a saved checkpoint for resumption.
 
 ## First-version document extraction
 
@@ -246,9 +337,26 @@ Keep a paper's publication status unresolved until there is evidence for it.
   persistent job state and explicit completion criteria, including recorded
   dispositions for unsuccessful or skipped work. Report completed work and
   limitations separately from claims of exhaustive coverage.
-- Proposal: start with a local durable database and in-process worker, keeping
-  the interface open to future queue backends and distributed workers. Design
-  retry and recovery to avoid duplicate work and model charges where possible.
+
+### V1 job lifecycle
+
+Run the worker in a separate local process with a durable SQLite queue. When
+the client exits or disconnects, jobs continue while the host and worker are
+running, within the approved plan and budget. The operator can reconnect by
+objective ID to see progress, results, spend, and pending decisions. Pause,
+resume, and cancellation are explicit controls.
+
+On worker startup, resume active jobs from committed checkpoints. Preserve
+operator pauses and pending approvals. Before dispatching a replacement,
+recover interrupted paid attempts using the stored provider request ID when
+available. Follow the [budget and recovery rules](#budget-and-recovery-rules).
+Keep SQLite transactions short. Use `BEGIN IMMEDIATE` for operations that read
+and then write. Handle lock contention by rolling back and retrying the database
+transaction with a bounded wait. Commit before network calls or operator waits.
+
+Account logout, automatic startup after host reboot, and continuation while
+the user's machine is offline are deployment follow-ups. See the
+[job lifecycle tests](research.md#jobs-after-client-disconnect).
 
 ## Network privacy and performance
 
@@ -265,6 +373,22 @@ Keep a paper's publication status unresolved until there is evidence for it.
 - Bound concurrency and request rates; use backoff and retry limits. Isolate
   cookies or sessions as appropriate, minimize sensitive logs, and provide a
   network preflight. Proxy routing and transport choices may affect latency.
+
+## Full-text retrieval limits
+
+Expose the retry limit, connection timeout, and overall retrieval deadline as
+settings in the research plan. Use these initial values for paper retrieval.
+
+| Setting | Initial value | Scope |
+| --- | --- | --- |
+| Retry limit | 3 | Up to three additional attempts after the initial attempt for a retrieval job. |
+| Connection timeout | 30 seconds | Time allowed to establish each connection. |
+| Retrieval deadline | 300 seconds, provisional | Elapsed time for one complete attempt, including connections, redirects, and the download. Validate this value on slow links. |
+
+The overall retrieval deadline continues across redirects. A read inactivity
+timeout remains a separate setting for a connection that stops making progress.
+The workflow owns the retry count, applies backoff and source rules, and follows
+the [budget and recovery rules](#budget-and-recovery-rules) for billable retries.
 
 ## Sci-Hub library
 
@@ -283,6 +407,4 @@ Keep a paper's publication status unresolved until there is evidence for it.
 
 ## Open decisions
 
-- Decide whether the initial deployment must continue server-side after the
-  operator disconnects, and validate the proposed local job architecture.
 - Specify source-specific access, routing, session retention, and retry policies.

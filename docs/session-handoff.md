@@ -1,32 +1,61 @@
 # Session handoff
 
-Updated 2026-12-11 UTC. The project is in the design stage on `design-0.1`.
-The scripts under `experiments/` are research prototypes. The application
-framework, transport, retrieval and citation verification components still
-await implementation.
+Updated 2026-12-11 UTC. The project is ready for initial Python application
+implementation on `design-0.1`. The scripts under `experiments/` are research
+prototypes. The application framework, transport, retrieval, and citation
+verification components still await implementation.
 
 The operator selected the [first research objective](decisions.md#first-research-objective)
 on 2026-12-11. Include any AI-related work resembling a white paper or an
 academic paper that OpenAI or Anthropic made public from January 1, 2021
-through the present day, inclusive (December 11, 2026 as of this update).
-Company websites and company-owned public source-code repositories count as
-release channels. Report the total eligible works and the proportion published
-in journals whose peer-review process can be verified, including open-access
-journals. Look for later journal articles reporting substantially the same
-research, record the evidence linking versions, and count each work once across
-release channels and versions. The study has not started.
+through the cutoff fixed at the start of the study, inclusive.
+Official company websites and public Git repositories clearly associated with
+the companies count as release channels. Start Anthropic discovery at its
+[research index](https://www.anthropic.com/research) and OpenAI discovery at its
+[publication index](https://openai.com/research/index/publication/). Follow links
+on candidate release pages to the underlying papers. Report the total eligible
+works and the proportion published in journals with clear evidence of peer
+review for the relevant type of article.
+Open-access journals qualify under that standard. Check every paper for a version
+and look for the latest verifiable copy when multiple versions appear to exist.
+Look for later journal articles reporting substantially the same research, record
+the evidence linking versions, and count each work once across release channels
+and versions. The protocol specifies [discovery coverage and stopping rules](decisions.md#discovery-sources-and-stopping-rules),
+[journal lookups and matching evidence](decisions.md#journal-lookups-and-version-matching),
+and [publication status rules](decisions.md#peer-review-verification-and-reporting).
+Study execution is pending.
 The agreed direction and open design choices are in [decisions.md](decisions.md),
 component boundaries in
 [architecture.md](architecture.md), and source research and candidate reviews
 in [research.md](research.md). The top-level unit is a **research objective**.
 Python is the initial implementation language.
 
-**Objective 4 is complete at the design stage.** The
-[budget and recovery rules](decisions.md#budget-and-recovery-rules) cover
-which charges count, the operator's choice to hold or release funds after a
-failed request, paid replacements, checkpoints and resumption. The
-[acceptance cases](research.md#budget-and-recovery-acceptance-cases) give
-expected balances for both settings. The functional test remains on hold.
+**Objective 4 passed functional validation.** The
+[budget and recovery rules](decisions.md#budget-and-recovery-rules) were tested
+with a SQLite prototype. All 15 tests passed. A metered Vercel request was
+reconciled after restart for $0.0000048, and a repeated lookup left the balance
+unchanged. The test and its scope are recorded in the
+[validation report](research.md#objective-4-functional-validation). Integration
+with the application workflow remains open.
+
+## Implementation handoff
+
+Begin with a local discovery workflow using saved listing pages from both
+company indexes. Store candidates, release and full-text URLs, and provenance
+in SQLite. Commit each page and its next cursor together. Use that workflow
+to exercise the separately running worker, reconnection by objective ID, and
+recovery after restart. The agreed lifecycle and acceptance cases specify how
+to preserve pauses, pending approvals, and interrupted paid attempts.
+[Discovery protocol](decisions.md#discovery-sources-and-stopping-rules) ·
+[V1 job lifecycle](decisions.md#v1-job-lifecycle) ·
+[Worker acceptance cases](research.md#jobs-after-client-disconnect)
+
+Run the existing baseline from the repository root with
+`python3 -B -m unittest discover -s experiments -p 'test_*.py' -v`. It exercises
+the SQLite budget prototype and a simulated Gateway response. The Vercel
+experiment report records the single live request, observed token counts, and
+read-only reconciliation. The local test baseline runs without credentials.
+[Objective 4 validation](research.md#objective-4-functional-validation)
 
 ## Outstanding work
 
@@ -58,8 +87,9 @@ expected balances for both settings. The functional test remains on hold.
   request returned HTTP 429. Two authorized retries returned
   `credit_balance_exhausted` on their first model requests, including after the
   operator raised the objective cap to $1.00. The run requires a project with
-  available OpenAI API credits. Billing reconciliation and a forecast
-  comparison on a complete metered Sciencebot objective remain open.
+  available OpenAI API credits. Billing for those attempts and a forecast
+  comparison on a complete metered Sciencebot objective remain open. The
+  Vercel request in Objective 4 has its own reconciled charge.
 - A five-paper, no-model-call PDF token baseline and its reproduction script
   are in experiments/. It is a narrow convenience sample, not calibration of
   complete research objectives. Follow up with a representative pre-registered
@@ -100,19 +130,26 @@ expected balances for both settings. The functional test remains on hold.
 - Specify source selection defaults and approval behavior, source-specific
   access policies, and how source and pricing information will be refreshed.
 - Investigate transport implementations and test fail-closed proxy routing, DNS,
-  redirects, timeouts, and observable TLS/HTTP fingerprints. Browser resemblance
-  and a VPN or proxy do not guarantee anonymity.
+  redirects, timeouts, and observable TLS/HTTP fingerprints. Test the provisional
+  300-second retrieval deadline on slow links and verify that redirects and
+  retries respect the configured [retrieval limits](decisions.md#full-text-retrieval-limits).
+  Browser resemblance and a VPN or proxy do not guarantee anonymity.
 - Design and eventually validate the project-owned Sci-Hub library, including
   current source behavior, metadata and identity checks, trusted destinations,
   safe file handling, structured errors, and shared transport integration.
-- Define what evidence confirms company release through a third-party preprint
-  server and resolves borderline matches between public papers and later
-  journal articles. The [study workflow](decisions.md#first-research-objective)
-  records the agreed signals for version matching and prompts the operator
-  when the evidence leaves a case ambiguous.
-- Decide whether initial jobs must continue after a user disconnects. A
-  durable local database and in-process worker are a proposal, not a final
-  implementation decision.
+- Run the publication study under the [completed protocol](decisions.md#first-research-objective).
+  Start the discovery log with the cutoff, then collect release and journal
+  evidence and record unresolved cases. The [release examples](research.md#publication-study-release-examples)
+  document version histories, a preprint-to-journal match, and cases of
+  cross-company collaboration.
+- Implement and validate the agreed v1 job guarantee. Jobs continue after
+  client exit while the local worker is running, and active jobs resume from
+  durable checkpoints on worker restart. A local prototype check covered
+  launcher exit. End-to-end continuation and restart tests remain pending.
+  Worker installation and supervision, account logout, and offline-host
+  deployment remain open.
+  [V1 job lifecycle](decisions.md#v1-job-lifecycle) ·
+  [Acceptance cases](research.md#jobs-after-client-disconnect)
 
 ## Evidence and limitations
 

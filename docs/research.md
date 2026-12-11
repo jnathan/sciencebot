@@ -315,7 +315,7 @@ aggregate. Verification against actual account records remains outstanding.
 
 #### Budget and recovery acceptance cases
 
-These examples specify expected results for the future functional test. Start
+These examples specify expected results for the functional test. Start
 each row with a $10 total cap, $2 in settled planning charges, a separate $3
 active reservation and a $1 reservation for a request that just timed out.
 
@@ -339,6 +339,35 @@ paid step pending). With $4 available and the original result unrecoverable,
 a $3 replacement can reserve funds once if the plan permits one paid retry.
 A restart must find that attempt before issuing another. With the same $4
 available but no authorized paid retry, leave the lookup pending for review.
+
+#### Objective 4 functional validation
+
+On December 11, 2026, the [SQLite budget prototype](../experiments/budget_recovery.py)
+passed 15 [functional tests](../experiments/test_budget_recovery.py). They cover
+both reservation policies, concurrent requests, duplicate and corrected charges,
+a late charge that exceeds the cap, resumption after a cap increase, saved results
+with missing usage, and recovery after a process exited during a page checkpoint.
+They also check missing prices and approved and unapproved paid replacements.
+
+The [Vercel smoke test](../experiments/cost_vercel_validation.py) made one
+GPT-4o mini request at 06:20 UTC using a synthetic excerpt. It saved a base
+forecast of $0.000012 and reserved $0.0192192 under a $0.05 cap before dispatch.
+After restarting the runner, it recovered the saved result and looked up the
+charge using the generation ID. Vercel debited $0.0000048 for 24 input tokens
+and two output tokens, consistent with the catalog rates. The ledger released
+the hold and showed $0.0499952 available. A repeated read-only lookup left the
+balance unchanged. [Vercel generation lookup](https://vercel.com/docs/ai-gateway/sdks-and-apis/rest-api#look-up-a-generation)
+
+The local tests simulate uncertain bills and paid retries. The Vercel test
+validates a single metered lookup and settlement. Application integration,
+the earlier direct OpenAI attempts, and a cost comparison across a complete
+metered research objective remain open.
+
+```sh
+python3 -B -m unittest discover -s experiments -p test_budget_recovery.py -v
+python3 -B experiments/cost_vercel_validation.py dispatch "$NEW_RUN_DIR"
+python3 -B experiments/cost_vercel_validation.py reconcile "$NEW_RUN_DIR"
+```
 
 #### Established estimation practice and agent research
 
@@ -523,6 +552,115 @@ unresolved queries. A missing-panel control exposed an axis variable mistaken
 for a label. One clipped legend passed the area threshold and failed visual
 review. These results informed the decision to defer
 [automatic panel citations](decisions.md#using-retrieved-evidence) to a future version.
+
+## Publication study release examples
+
+### Anthropic discovery
+
+Anthropic's [research index](https://www.anthropic.com/research) is the first
+discovery source for Anthropic. It lists dated entries and offers a “See more”
+control. A spot check on December 11, 2026 found several full-text routes.
+
+- [Can coding agents accelerate social science?](https://www.anthropic.com/research/social-science-rct)
+  links to an [Anthropic-hosted working-paper PDF](https://www.anthropic.com/research/working-papers/2026-03/coding-agents-in-the-social-sciences.pdf).
+- [Alignment faking in large language models](https://www.anthropic.com/research/alignment-faking)
+  links to an [arXiv preprint](https://arxiv.org/abs/2412.14093). The release
+  page records when Anthropic updated its links to point to arXiv.
+- [A Mathematical Framework for Transformer Circuits](https://www.anthropic.com/research/a-mathematical-framework-for-transformer-circuits)
+  links to the [full paper in HTML](https://transformer-circuits.pub/2021/framework/index.html).
+
+### OpenAI discovery
+
+OpenAI's [publication index](https://openai.com/research/index/publication/) is
+the starting point for OpenAI. On December 11, 2026, the index displayed dated
+entries with several category labels and a “Load more” control. The [LifeVal
+release](https://openai.com/index/lifeval/) appeared in the index and linked
+to the [full preprint on arXiv](https://arxiv.org/abs/2611.06687).
+
+### Other release and version examples
+
+- The July 22, 2025 Anthropic release of *Subliminal Learning* links to the
+  preprint. *Nature* published a revised article with a different title and
+  an expanded author list on April 15, 2026. Both texts describe the numeric
+  sequence experiment on animal preferences and the separate MNIST classifier
+  experiment. The journal adds experiments to the MNIST analysis and includes
+  an article-level peer-review statement. This spot check exercises the content
+  match and peer-review rules. [Anthropic release](https://alignment.anthropic.com/2025/subliminal-learning/) ·
+  [arXiv v1](https://arxiv.org/html/2507.14805v1) ·
+  [Nature article](https://www.nature.com/articles/s41586-026-10319-8.pdf) ·
+  [Peer-review statement](https://www.nature.com/articles/s41586-026-10319-8.pdf#page=16)
+- OpenAI released the *GPT-4 Technical Report*. arXiv lists six dated versions
+  from March 2023 through March 2024, with links to the earlier versions.
+  These are candidates for one work record with separate version records.
+  [OpenAI release page](https://openai.com/index/gpt-4-research/) ·
+  [OpenAI-hosted report](https://cdn.openai.com/papers/gpt-4.pdf) ·
+  [arXiv submission history](https://arxiv.org/abs/2303.08774#submission-history)
+- On August 27, 2025, the companies released separate reports on their
+  coordinated evaluation of one another's models. The reports describe
+  different evaluations carried out by the two teams.
+  [OpenAI report](https://openai.com/index/openai-anthropic-safety-evaluation/) ·
+  [Anthropic report](https://alignment.anthropic.com/2025/openai-findings/)
+- On December 5, 2026, OpenAI posted a statement attributed to both companies
+  about recent cryptography findings. The statement reports independent
+  discoveries and says the companies withheld the research methods. It falls
+  outside the study's white-paper or academic-paper scope.
+  [Joint statement](https://openai.com/index/joint-statement-recent-advances-cryptography/)
+
+This targeted check did not establish that both companies released the same
+eligible paper. The study's discovery phase is still pending.
+
+## Jobs after client disconnect
+
+Closing a terminal or browser, logging out of the worker host, and losing the
+worker host are separate cases. The deployment choice sets which cases the
+first version can cover.
+
+| Worker location | Behavior after disconnect |
+| --- | --- |
+| Inside the client process | Checkpoints allow resumption when the client starts again. |
+| Separate worker on the same host | Jobs can continue after the client closes while the host and worker stay up. Running through account logout depends on how the worker service is managed. |
+| Worker on an always-on host | Jobs can continue when the client machine is asleep or offline. The worker host needs its own network access, credentials, and persistent data. |
+
+The agreed v1 guarantee is continuation after client exit and resumption after
+worker restart. Validate it with the local worker and SQLite queue.
+[V1 job lifecycle](decisions.md#v1-job-lifecycle)
+
+- Close the client during a running job and reconnect by objective ID. Check
+  that the worker advanced and that progress, spend, and results are available.
+- Restart the worker during a discovery checkpoint. Verify that it resumes from
+  the last committed cursor and processes each page's records once.
+- Interrupt a request after dispatch and before the result is saved. Verify
+  that the worker recovers the original attempt and its reservation before
+  considering a replacement. Check settlement and replay of billing evidence.
+- Restart while a step waits for operator approval or the operator has paused
+  the job. Verify that the wait or pause is preserved and that explicit approval
+  or resumption advances the work.
+
+Continuing through account logout is a deployment follow-up. For example,
+systemd user lingering can keep a user service manager around after logout.
+[systemd loginctl reference](https://www.freedesktop.org/software/systemd/man/latest/loginctl.html)
+
+A disposable local check on December 11, 2026 used the SQLite checkpoint
+prototype and a Python subprocess in a separate session. The worker saved
+page one while the launcher was running, then saved page two after the
+launcher exited. This check covers client process exit. The end-to-end worker
+restart tests above remain pending.
+[Python subprocess documentation](https://docs.python.org/3/library/subprocess.html#subprocess.Popen)
+
+### SQLite locking observations
+
+The local Python runtime reported SQLite 3.46.1. The budget prototype used
+rollback journaling (`journal_mode=delete`) with a 5,000 ms busy timeout. A
+separate two-connection check used a 250 ms timeout. Connection A began a read
+transaction, then connection B used `BEGIN IMMEDIATE` and updated a row. A's
+attempt to upgrade to a writer returned `SQLITE_BUSY` immediately. B's first
+commit hit the busy timeout. Its second commit succeeded after A rolled back.
+Use short read transactions for status polling and `BEGIN IMMEDIATE` for
+read-then-write operations. The local test suite covers competing reservations
+and checkpoint recovery. If evaluating WAL, first verify that the runtime
+includes the WAL-reset fix. [Budget prototype](../experiments/budget_recovery.py) ·
+[SQLite busy-handler behavior](https://www.sqlite.org/c3ref/busy_handler.html) ·
+[SQLite WAL-reset fix](https://www.sqlite.org/wal.html#the_wal_reset_bug)
 
 ## Remaining research questions
 

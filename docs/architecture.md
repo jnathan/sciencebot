@@ -37,12 +37,16 @@ claims and supporting passages, including page references where available.
   and support future calibration.
 - **Discovery and identification:** use replaceable adapters for interfaces
   such as arXiv, Semantic Scholar, and PubMed/Entrez; normalize identifiers and
-  deduplicate results while preserving source records and uncertainty. Source
-  selection is configurable; an assistant-guided mode can analyze the question
-  and suggest sources for the operator to consider.
+  deduplicate results while preserving source records and uncertainty. Use
+  the operator's research objective to choose sources, build queries, and
+  screen possible papers. Source selection is configurable, and the assistant
+  can suggest sources for the operator to consider.
 - **Resolution and retrieval:** separate full-text resolution from discovery.
   Intended sources include Unpaywall, Sci-Hub, and other configured sources.
   Record retrieval outcomes and provenance, including unsuccessful attempts.
+  Set the connection timeout and per-attempt deadline in the research plan.
+  The workflow tracks retries against the plan's limit. See the
+  [full-text retrieval limits](decisions.md#full-text-retrieval-limits).
   A project-owned Sci-Hub library will use the shared browser-resembling
   transport, accept an explicit proxy policy, extract available paper metadata,
   and return structured outcomes to the workflow. It should not initiate
@@ -71,10 +75,11 @@ claims and supporting passages, including page references where available.
   and direction. Preserve contrary findings with their own sources. If the
   retrieved material is insufficient, record the gap and the search scope.
 - **Workflow and jobs:** persist dependencies, state, outputs, errors, attempts,
-  and attributable costs. Support interruption, cancellation, bounded retries,
-  and operator input. A proposed initial implementation is a durable local
-  database with an in-process worker; a separate queue service is not required
-  initially.
+  and attributable costs in a durable local SQLite queue. Run the worker in a
+  process separate from the client. Approved work continues after client exit
+  while the worker runs, and the worker resumes active jobs from their last
+  committed checkpoints when it restarts. See the
+  [v1 job lifecycle](decisions.md#v1-job-lifecycle).
   Reserve funds before dispatch, retain attempt IDs across restarts, and apply
   each settlement once. The objective's setting controls whether a failed
   request with an unknown charge keeps its reservation. See the
@@ -117,11 +122,12 @@ role. The coordinator manages workflow and budget.
 
 ## Progress and completion
 
-Jobs may be pending, running, succeeded, failed, skipped, cancelled, or waiting
-for operator input. When the study needs an operator decision, save the question
-and its evidence with the waiting step. Save the response with the paper record
-so processing can resume from that decision. The approved plan defines when
-planned searches, paper processing, synthesis, and citation checks are complete.
+Jobs may be pending, running, paused, succeeded, failed, skipped, cancelled, or
+waiting for operator input. When the study needs an operator decision, save the
+question and its evidence with the waiting step. Save the response with the
+paper record so processing can resume from that decision. The approved plan
+defines when planned searches, paper processing, synthesis, and citation checks
+are complete.
 Record a disposition for any selected paper whose processing cannot finish.
 An objective can complete with documented limitations. Completion does not imply
 exhaustive coverage or correctness. Report stage counts and dispositions rather
