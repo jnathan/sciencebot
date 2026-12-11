@@ -209,6 +209,37 @@ a failed request, incomplete result, missing usage, or a charge estimate outside
 the reservation. It sends no automatic retries. The comparison distinguishes
 the price derived from returned usage from a reconciled bill. [OpenAI token counting](https://help.openai.com/en/articles/4936856-understanding-and-counting-tokens)
 
+Before live dispatch, the saved local forecast was checked against the 121-paper
+observation file. Its timestamp precedes observation, its hash matches the one
+recorded with the observations, and the stage totals reproduce the table above.
+Simulated API responses verified forecast-only mode, the successful comparison,
+rejection above the cap, and dispatch stopping after a timeout or missing usage.
+
+On December 11, 2026 UTC, the operator authorized sending the two excerpts
+from `1906.08593:abstract` and `1909.09534:3/0` to `api.openai.com`. Both were
+checked against the hash-pinned public QASPER file. OpenAI counted 99, 104, and
+157 input tokens for the three stages. The saved base estimate was $0.001998,
+and the maximum was $0.003726 under the $0.05 cap. The first model request
+returned HTTP 429 at 05:48 UTC. The paid run stopped before the second and third
+model requests. The original runner retained the status and request ID but
+discarded the API error code, so the specific rate or billing limit is unknown.
+The runner now surfaces a valid error code when available.
+
+The authorized retry at 05:51 UTC carried forward the first attempt's
+$0.00122625 reservation. This left $0.04877375 available from the original cap.
+OpenAI counted all three inputs again. The first model request returned
+`credit_balance_exhausted` (HTTP 429), so the run stopped before either remaining
+model request. Both model attempts remain unreconciled, with $0.00245250 held
+in total at that point.
+
+The operator then raised the objective cap to $1.00. The retry at 05:52 UTC
+carried both reservations forward and had $0.99754750 available. The maximum
+forecast remained $0.003726. OpenAI counted all three inputs and returned
+`credit_balance_exhausted` on the first model request. With all three model
+attempts unreconciled, the total held is $0.00367875. The live comparison
+requires available API credits and attributable billing records.
+[OpenAI error codes](https://developers.openai.com/api/docs/guides/error-codes)
+
 With a project-scoped OpenAI API key already in the environment, run in a new
 directory. Omit `--dispatch` for a forecast that calls the token-count endpoint
 only. Use a new directory for the paid run.
@@ -219,8 +250,9 @@ python3 experiments/cost_openai_validation.py "$LOCAL_RUN_DIR/observed.json" \
 ```
 
 To finish the live comparison, match the recorded usage and UTC run window to
-the project's billing records. OpenAI's Usage Dashboard can be filtered by
-project, and the organization Costs API supports daily buckets and project or
-API-key grouping. A bucket containing unrelated charges cannot settle this run
-on its own. Preserve the attributable amount and any difference from the
-usage-derived estimate. [Usage Dashboard guidance](https://help.openai.com/en/articles/10478918-reviewing-api-usage-and-costs) · [Costs API](https://developers.openai.com/api/reference/resources/admin/subresources/organization/subresources/usage/methods/costs)
+the project's billing records. Use the Spend view, a Cost data export, or the
+organization Costs API, which supports daily buckets and filters for project
+and API key. An isolated key or project makes the daily charge attributable to
+the experiment. If the bucket includes other activity, reconcile that activity
+before assigning the charge. Preserve the attributable amount and any difference
+from the usage-derived estimate. [OpenAI dashboard guidance](https://help.openai.com/en/articles/10478918-reviewing-api-usage-and-costs) · [Costs API](https://developers.openai.com/api/reference/resources/admin/subresources/organization/subresources/usage/methods/costs)

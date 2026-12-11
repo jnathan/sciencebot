@@ -6,6 +6,7 @@ import http.client
 import json
 import os
 from pathlib import Path
+import re
 import uuid
 
 from cost_workload_validation import utc_now, write_new
@@ -55,7 +56,16 @@ def api_request(key, path, payload, attempt_id=None):
         response = connection.getresponse()
         request_id = response.getheader("x-request-id")
         if response.status != 200:
-            raise RuntimeError(f"OpenAI HTTP {response.status}, request ID {request_id}")
+            try:
+                error_body = json.loads(response.read(8192))
+            except (OSError, http.client.HTTPException, ValueError):
+                error_body = None
+            error = error_body.get("error") if isinstance(error_body, dict) else None
+            code = error.get("code") if isinstance(error, dict) else None
+            status = f"OpenAI HTTP {response.status}"
+            if isinstance(code, str) and re.fullmatch(r"[a-z_]{1,64}", code):
+                status += f" ({code})"
+            raise RuntimeError(f"{status}, request ID {request_id}")
         return json.load(response), request_id
     finally:
         connection.close()

@@ -64,9 +64,14 @@ cannot be confirmed.
    after revision, even when titles, author lists or results have changed.
    Record the journal version, its publication date, the evidence of peer
    review, and what was retained or changed from the earlier public version.
-   A direct version link can support a match. Where there is no such link,
-   compare the central contribution and specific methods, experiments or
-   findings. A shared topic or similar title alone leaves the match unresolved.
+   A direct version link can support a match. Use title similarity, author
+   overlap, the relative order of shared authors, and references to identify
+   candidates. Compare the abstracts first, then check the full text when
+   needed to establish whether the central contribution and distinctive
+   methods, experiments or findings carry over. A journal article that
+   preserves the original study and adds an experiment can count as a revised
+   version. A follow-up that uses the earlier method to answer a new question
+   leaves the original work's peer-reviewed count unchanged.
 3. **Ask the operator to resolve ambiguous cases.** Apply this step whenever
    the available evidence leaves eligibility, journal peer review, or a
    version match unclear. Show the operator the paper, the relevant source

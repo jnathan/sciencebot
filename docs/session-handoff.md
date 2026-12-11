@@ -1,10 +1,9 @@
 # Session handoff
 
-Updated 2026-12-11 UTC. The project is in the design stage. The current branch
-is `design-0.1`. At the start of the evidence retrieval comparison, its HEAD
-and locally recorded upstream were at `a9c24b4`. The scripts under
-`experiments/` are research prototypes. The application framework, transport,
-retrieval and citation verification components still await implementation.
+Updated 2026-12-11 UTC. The project is in the design stage on `design-0.1`.
+The scripts under `experiments/` are research prototypes. The application
+framework, transport, retrieval and citation verification components still
+await implementation.
 
 The operator selected the [first research objective](decisions.md#first-research-objective)
 on 2026-12-11. Include any AI-related work resembling a white paper or an
@@ -52,9 +51,15 @@ expected balances for both settings. The functional test remains on hold.
   A [prospective local run](../experiments/cost-estimate-replay.md#prospective-local-validation)
   saved the forecast before processing 121 held-out papers and recorded each
   stage's workload. It made no API calls. The operator approved a $0.05 cap for
-  a direct OpenAI validation. The live runner still needs a project-scoped API
-  key and access to reconcile its usage against billing records. A forecast
-  comparison on a complete metered Sciencebot objective remains open.
+  a direct OpenAI validation. The runner passed simulated checks for forecast
+  creation, the cap, interrupted requests, and missing usage. With the project
+  key available and explicit approval for the public QASPER excerpts, OpenAI
+  counted all three inputs. The saved maximum was $0.003726. The first model
+  request returned HTTP 429. Two authorized retries returned
+  `credit_balance_exhausted` on their first model requests, including after the
+  operator raised the objective cap to $1.00. The run requires a project with
+  available OpenAI API credits. Billing reconciliation and a forecast
+  comparison on a complete metered Sciencebot objective remain open.
 - A five-paper, no-model-call PDF token baseline and its reproduction script
   are in experiments/. It is a narrow convenience sample, not calibration of
   complete research objectives. Follow up with a representative pre-registered
@@ -62,10 +67,10 @@ expected balances for both settings. The functional test remains on hold.
   allowance and configured access.
 - The first-version RAG design uses a persistent local passage index with
   source provenance. An independently labeled [retrieval comparison](../experiments/evidence-retrieval-benchmarks.md)
-  now covers within-paper questions and collection-wide claims. Use its
-  results and the retrieval section of decisions.md to resume. Application
-  validation still needs citation checks on the intended corpus and
-  multi-paper synthesis.
+  covers within-paper questions and collection-wide claims. On SciFact, hybrid
+  retrieval found a complete annotated set in the top five for 123/188 claims,
+  compared with 104/188 using keywords. Application validation still needs
+  citation checks on the intended corpus and tests of multi-paper synthesis.
 - A follow-up ten-question labeled-passage comparison is documented in
   experiments/2026-12-10-retrieval-evaluation.md. Its labels are incomplete,
   and spot-checks found alternative evidence, so do not interpret exact-label
@@ -103,8 +108,8 @@ expected balances for both settings. The functional test remains on hold.
 - Define what evidence confirms company release through a third-party preprint
   server and resolves borderline matches between public papers and later
   journal articles. The [study workflow](decisions.md#first-research-objective)
-  prompts the operator when the evidence leaves a case ambiguous and records
-  the response with the paper.
+  records the agreed signals for version matching and prompts the operator
+  when the evidence leaves a case ambiguous.
 - Decide whether initial jobs must continue after a user disconnects. A
   durable local database and in-process worker are a proposal, not a final
   implementation decision.
@@ -122,11 +127,12 @@ candidate's tests were not run because `cargo` was unavailable and its tests mak
 live requests. No dependencies were installed for those reviews.
 
 PDFs, converted Markdown, downloaded models and experimental Python dependencies
-were stored under `/tmp/sciencebot-*` and may disappear; experiment reports
-record versions, document hashes, methods and reproduction scripts. No paid
-model calls were made. No project dependency was added. Automated checks included
-the experiment runs, Python syntax checks and `git diff --check`; these are not
-an application test suite or independent accuracy validation.
+were stored under `/tmp/sciencebot-*` and may disappear. Experiment reports
+record versions, document hashes, methods and reproduction scripts. The direct
+OpenAI validation attempted three model requests, all of which returned HTTP
+429. Their billed amounts remain unverified. No project dependency was added.
+Automated checks covered the experiment runs, Python syntax and Git whitespace.
+Application testing and independent accuracy validation remain open.
 
 Version-controlled project documents are the continuity record. Do not commit
 or push without explicit authorization, and follow the identity requirements

@@ -67,6 +67,25 @@ and adding vectors took 445.8 s, plus 0.22 s to load the model once. The
 vectors totaled 10.1 MiB across papers. Median query latency was 0.21 ms
 for keyword and 4.95 ms for hybrid, including keyword retrieval in the latter.
 
+## Collection-wide results
+
+The SciFact scorer reproduced the following results from the saved rankings.
+
+| Top five abstract sentences | Keyword | Hybrid |
+| --- | ---: | ---: |
+| Claims with a complete annotated evidence set | 104/188 (55.3%) | 123/188 (65.4%) |
+| Mean fraction of the best-matched evidence set retrieved | 56.1% | 66.1% |
+| Complete evidence for supporting claims | 77/124 | 84/124 |
+| Complete evidence for contradicting claims | 27/64 | 39/64 |
+| Complete evidence for all labeled papers when multiple papers are labeled | 1/10 | 1/10 |
+| Claims without annotated evidence receiving candidates | 112/112 | 112/112 |
+
+Hybrid alone recovered a complete set for 24 claims and keyword alone for 5.
+The paired gain was 10.1 percentage points (95% bootstrap interval +4.7 to +16.0
+points, 164 groups). Keyword indexing took 0.23 s and adding vectors took
+744.6 s, plus 1.16 s to load the model. Vectors totaled 67.3 MiB. Median query
+latency was 16.1 ms for keyword and 25.8 ms for hybrid.
+
 ## Citation checks on retrieved passages
 
 These are source-text spot checks of the first QASPER case of each type in
