@@ -31,9 +31,14 @@ as proposals remain open to validation.
 
 On 2026-12-11, the operator chose to **measure the proportion of AI-related
 papers made public by OpenAI or Anthropic that have been published in
-peer-reviewed journals**. The public-release window runs from **January 1, 2021
+peer-reviewed journals or the general research tracks of peer-reviewed
+conferences**. This **primary publication rate** tests the operator's
+hypothesis. A separately reported **broader publication rate** also counts
+other peer-reviewed conference tracks to stress-test that result; see
+[qualifying and secondary venues](#venue-lookups-and-version-matching).
+The public-release window runs from **January 1, 2021
 through the study cutoff**, inclusive. Fix the end date at the start of the
-study and record it with the reported rate. The cutoff would be December 11,
+study and record it with the reported rates. The cutoff would be December 11,
 2026 if the study started on the date of this protocol update.
 
 Include any AI-related document either organization made publicly available
@@ -94,20 +99,39 @@ eligibility criteria for paper-style web publications.
    Pause or resume from the last completed listing page. Report any source or
    date range that remains unsearched or inaccessible as a coverage gap.
 
-### Journal lookups and version matching
+### Venue lookups and version matching
+
+A **qualifying venue** is a peer-reviewed journal or the general research
+track of a peer-reviewed conference. The general research track includes its
+long and short papers, whatever the presentation format (oral, spotlight, or
+poster). Qualifying venues determine the primary publication rate.
+
+A **secondary venue** is any other conference track that reviews full papers
+and publishes accepted papers in the venue's official archival record, such as
+the NeurIPS Datasets and Benchmarks track, ACL Findings, or an industry track.
+Secondary venues count only toward the broader publication rate, which also
+includes every primary-rate publication.
+
+Neither rate counts workshop papers (with or without proceedings),
+demonstrations, extended abstracts, tutorials, doctoral or student tracks, or
+presentations without a reviewed paper. Record these appearances as context.
+Ask the operator when a track's classification is unclear.
 
 For each eligible work, inspect the company release, repository records, and
-any preprint version history for links, journal references, and identifiers.
+any preprint version history for links, venue references, and identifiers.
 Look up DOI relations and search by title and first-author surname in
-[Crossref](https://www.crossref.org/documentation/retrieve-metadata/rest-api/)
-and [Semantic Scholar](https://api.semanticscholar.org/api-docs/graph). If either
-the journal publication or later-revision outcome remains open, run web
+[Crossref](https://www.crossref.org/documentation/retrieve-metadata/rest-api/),
+[Semantic Scholar](https://api.semanticscholar.org/api-docs/graph),
+[DBLP](https://dblp.org/faq/How+to+use+the+dblp+search+API.html), and
+[OpenReview](https://docs.openreview.net/) where the venue uses it. If either
+the venue publication or later-revision outcome remains open, run web
 searches for each known title with the first-author surname, then for a
-distinctive term from the work with an author surname and `journal`. Use the
+distinctive term from the work with an author surname and `journal` or
+`conference`. Use the
 company name when individual authors are unavailable. Inspect up to 20
 distinct results per ranked query and follow direct version links and candidate
 DOIs found in the inspected records. Stop when the evidence verifies both the
-journal publication and a later revised version, or when the planned lookups
+venue publication and a later revised version, or when the planned lookups
 and review of plausible candidates are complete. Log attempted queries and any
 access or coverage gaps by work.
 
@@ -129,21 +153,38 @@ access or coverage gaps by work.
 
 ### Peer-review verification and reporting
 
-Verify that the publisher issued the article in a journal by the cutoff and
-record the online publication date, article type, URL or DOI, and evidence of
-peer review. Accept an article-level review statement or a journal policy
-that clearly applies to that article type when it was published. Open-access
-journals qualify under the same standard. A journal publication by the cutoff
-can count toward the publication rate even if it predates the company release.
-Count toward the later-revision result only when the journal version followed
-the company release and the comparison establishes a revision of the same work.
+Verify that the paper appeared in a qualifying or secondary venue by the
+cutoff. Record the venue name, the venue type (journal, conference general
+track, or the named secondary track), the qualifying date, the article type,
+the URL or DOI, and the evidence of peer review.
+
+- **Journals.** The qualifying date is the online publication date. Accept an
+  article-level review statement or a journal policy that clearly applies to
+  that article type when the article was published.
+- **Conferences.** The qualifying date is the earliest date on which an
+  official venue record showing the paper's acceptance in that track became
+  public. Such records include an OpenReview decision, an accepted-papers list,
+  a program listing, or the proceedings. A paper accepted by the cutoff counts
+  even if the conference or proceedings come later. Accept the venue's
+  published review process or call for papers for that track together with such
+  a record. Record the track's acceptance rate when the venue publishes one.
+
+An acceptance claimed only by the authors, such as a preprint comment saying
+"accepted at ICLR", is a discovery lead, not verification. Open-access venues
+qualify under the same standard. A publication by the cutoff counts toward a
+rate even if it predates the company release. Count toward the later-revision
+result only when the venue version followed the company release and the
+comparison establishes a revision of the same work.
 
 1. **Count public papers and measure peer-reviewed publication.** For each
    organization, count distinct eligible works in the release window. Report
-   how many have a verified peer-reviewed journal article by the cutoff, both as
-   a count and as a proportion of all eligible works. Report unresolved
-   publication statuses alongside the rate.
-2. **Trace publicly released papers to later peer-reviewed journal articles.**
+   how many have a verified publication in a qualifying venue by the cutoff,
+   as a count and as a proportion of all eligible works. This is the primary
+   publication rate. Report the broader publication rate the same way, adding
+   works whose only verified publication is in a secondary venue. Both rates
+   use the same denominator. Report unresolved publication statuses alongside
+   each rate.
+2. **Trace publicly released papers to later peer-reviewed venue publications.**
    Check every paper for a version identifier or revision date. If multiple
    versions appear to exist, search for the most recent one using dated copies,
    preprint version histories, or public Git history. Select the most recent
@@ -153,13 +194,13 @@ the company release and the comparison establishes a revision of the same work.
    the date of the original qualifying company release. Record evidence of
    unavailable versions, including any newer version than the one used, and
    leave uncertain matches open for review.
-   Look for later journal articles that report substantially the same research
-   after revision, even when titles, author lists or results have changed.
-   Record the journal version and what was retained or changed from the
+   Look for later journal or conference papers that report substantially the
+   same research after revision, even when titles, author lists or results have
+   changed. Record the published version and what was retained or changed from the
    earlier public version.
 3. **Ask the operator to resolve ambiguous cases.** Apply this step whenever
-   the available evidence leaves eligibility, journal peer review, or a
-   version match unclear. Show the operator the paper, the relevant source
+   the available evidence leaves eligibility, venue peer review, track
+   classification, or a version match unclear. Show the operator the paper, the relevant source
    links, and the specific question to resolve. Allow the operator to provide
    evidence, record a decision, or leave the case unresolved. Save the question
    and response with the paper record and resume the affected step from that
@@ -167,18 +208,35 @@ the company release and the comparison establishes a revision of the same work.
 
 Report unresolved eligibility cases separately from the confirmed eligible
 works. Keep confirmed eligible works with unresolved publication status in the
-denominator. Give each eligible work one publication disposition. Use **verified
-peer-reviewed journal publication** for a confirmed match with verified review
-and a journal publication date by the cutoff. Use **no qualifying journal article
-found** after completing the planned search and resolving all plausible
-candidates. Use **unresolved** when a plausible candidate could not be verified
-or a required lookup could not be completed. Report these dispositions and
-source coverage with each company's rate. Count a work released by both companies
-once per company and once in a pooled rate if one is reported.
+denominator. Give each eligible work one publication disposition:
 
-Report the number of distinct public papers with a confirmed revised journal
-version and the number with an uncertain match. Use the same denominator for
-the publication rate as journal matches are resolved.
+- **Verified qualifying venue publication**: a confirmed match with verified
+  review in a qualifying venue and a qualifying date by the cutoff. Counts
+  toward both rates.
+- **Verified secondary venue publication only**: the same verification, in a
+  secondary venue only. Counts toward the broader rate only.
+- **No peer-reviewed venue publication found**: the planned search is complete
+  and every plausible candidate is resolved.
+- **Unresolved**: a plausible candidate could not be verified, or a required
+  lookup could not be completed.
+
+If a work has a verified secondary-venue publication while a plausible
+qualifying-venue candidate is still unverified, mark it **unresolved** for the
+primary rate and count it toward the broader rate. Report these dispositions
+and source coverage with each company's rates.
+
+Break down the verified counts into journals, conference general tracks, and
+each named secondary track. When a work has more than one verified
+publication, count it once: under a qualifying venue rather than a secondary
+venue, and then under the earliest qualifying date. List the work's other
+publications with it. Report workshop and other non-counting appearances
+separately. Count a work released by both companies once per company and once
+in a pooled rate if one is reported.
+
+Report the number of distinct public papers with a confirmed revised published
+version and the number with an uncertain match. Report them separately for
+qualifying and secondary venues. Keep the denominator for both rates unchanged
+as venue matches are resolved.
 
 Finish the study when each planned search has reached its stopping rule or
 has a documented access gap, every candidate has an eligibility disposition,

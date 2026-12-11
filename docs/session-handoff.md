@@ -14,14 +14,18 @@ the companies count as release channels. Start Anthropic discovery at its
 [research index](https://www.anthropic.com/research) and OpenAI discovery at its
 [publication index](https://openai.com/research/index/publication/). Follow links
 on candidate release pages to the underlying papers. Report the total eligible
-works and the proportion published in journals with clear evidence of peer
-review for the relevant type of article.
-Open-access journals qualify under that standard. Check every paper for a version
+works and the proportion published in journals or conference general research
+tracks with clear evidence of peer review for the relevant type of article.
+That primary rate tests the operator's hypothesis. A separate broader rate also
+counts other peer-reviewed archival conference tracks, such as NeurIPS Datasets
+and Benchmarks or ACL Findings. Workshops count toward neither rate. A
+conference paper counts once an official record of its acceptance is public by
+the cutoff. Open-access venues qualify under that standard. Check every paper for a version
 and look for the latest verifiable copy when multiple versions appear to exist.
-Look for later journal articles reporting substantially the same research, record
+Look for later journal or conference papers reporting substantially the same research, record
 the evidence linking versions, and count each work once across release channels
 and versions. The protocol specifies [discovery coverage and stopping rules](decisions.md#discovery-sources-and-stopping-rules),
-[journal lookups and matching evidence](decisions.md#journal-lookups-and-version-matching),
+[venue lookups and matching evidence](decisions.md#venue-lookups-and-version-matching),
 and [publication status rules](decisions.md#peer-review-verification-and-reporting).
 Study execution is pending.
 The agreed direction and open design choices are in [decisions.md](decisions.md),
@@ -149,10 +153,12 @@ read-only reconciliation. The local test baseline runs without credentials.
   current source behavior, metadata and identity checks, trusted destinations,
   safe file handling, structured errors, and shared transport integration.
 - Run the publication study under the [completed protocol](decisions.md#first-research-objective).
-  Start the discovery log with the cutoff, then collect release and journal
+  Start the discovery log with the cutoff, then collect release and venue
   evidence and record unresolved cases. The [release examples](research.md#publication-study-release-examples)
   document version histories, a preprint-to-journal match, and cases of
-  cross-company collaboration.
+  cross-company collaboration. No conference case has been spot-checked yet.
+  The first ones should test track classification (general versus secondary),
+  the public acceptance date, and the DBLP and OpenReview lookups.
 - Implement and validate the agreed v1 job guarantee. Jobs continue after
   client exit while the local worker is running, and active jobs resume from
   durable checkpoints on worker restart. A local prototype check covered

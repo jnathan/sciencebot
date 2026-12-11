@@ -13,7 +13,10 @@ source adapters, and citation verification still await implementation.
 
 The first study will measure, for each company, what proportion of AI-related
 papers and white papers released by OpenAI or Anthropic from January 1, 2021
-through the study cutoff appeared in journals with verifiable peer review.
+through the study cutoff appeared with verifiable peer review in journals or
+in the general research tracks of conferences. A separate, broader rate also
+counts other peer-reviewed conference tracks, such as ACL Findings. Workshops
+count toward neither rate.
 The protocol is complete and defines discovery sources, version matching, and
 how to report unresolved cases. Study execution is pending. [Study protocol](docs/decisions.md#first-research-objective)
 
