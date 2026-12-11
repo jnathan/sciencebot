@@ -47,10 +47,9 @@ claims and supporting passages, including page references where available.
   Set the connection timeout and per-attempt deadline in the research plan.
   The workflow tracks retries against the plan's limit. See the
   [full-text retrieval limits](decisions.md#full-text-retrieval-limits).
-  A project-owned Sci-Hub library will use the shared browser-resembling
-  transport, accept an explicit proxy policy, extract available paper metadata,
-  and return structured outcomes to the workflow. It should not initiate
-  network requests before its transport and routing policy are configured.
+  The project-owned Sci-Hub library will receive the configured shared
+  transport, extract available paper metadata, and return structured outcomes
+  to the workflow.
 - **Document processing and analysis:** extract text and, where supported,
   figures, tables, and references. Preserve context and expose extraction
   uncertainty. Store documents and intermediate results outside model context;
@@ -84,27 +83,29 @@ claims and supporting passages, including page references where available.
   each settlement once. The objective's setting controls whether a failed
   request with an unknown charge keeps its reservation. See the
   [budget and recovery rules](decisions.md#budget-and-recovery-rules).
-- **Outbound networking:** route source adapters through a shared transport
-  interface, with configurable direct or proxy routing, timeouts, rate limits,
-  and reusable transport profiles. The interface should allow later backends.
+- **Outbound networking:** pass the configured shared HTTP transport to
+  search and retrieval adapters, provider clients, and other components that
+  make HTTP requests. The transport enforces destination and DNS routing,
+  redirect checks, source session isolation, timeouts, rate limits, and reusable
+  profiles. The interface should allow later backends. See the
+  [network privacy and performance policy](decisions.md#network-privacy-and-performance).
 
 ## Sci-Hub library boundary
 
-The library accepts a paper identifier, configured source and transport policy,
-and a caller-selected output location. It returns available metadata, source
-and document provenance, and a local artifact on success, or a structured error
-with enough context for the caller to decide whether to retry, stop, or request
-operator input. Metadata extracted from source pages is untrusted and must be
-reconciled against discovery records; absent fields and uncertain matches remain
-explicit. Never assume a returned document is the requested paper solely from
-the retrieval URL.
+The library accepts a paper identifier, configured source, the shared transport
+with its privacy policy, and a caller-selected output location. It returns
+available metadata, source and document provenance, and a local artifact on
+success, or a structured error with enough context for the caller to decide
+whether to retry, stop, or request operator input. Treat source metadata as
+untrusted and reconcile it against discovery records. Record absent fields and
+uncertain matches explicitly. Verify the document's identity with evidence
+beyond its retrieval URL.
 
-Use the shared transport for all requests, redirects, and downloads, with
-configurable connection and read/inactivity timeouts and an overall deadline.
-When a proxy is required, failures must not trigger a direct fallback. Validate
-identifiers and network destinations, including redirects, under the configured
-policy. Automatic mirror discovery is not required; any future discovery must
-respect the same transport and trust policy.
+The library inherits the caller's route, DNS, TLS, session, and logging policy
+for all requests, redirects, and downloads. The configured transport is required
+for network access. It applies the connection timeout, read inactivity timeout,
+overall deadline, and fail-closed behavior. Validate identifiers and each
+destination under the same policy, including any future mirror discovery.
 
 Treat remote filenames and metadata as untrusted. Confine output to the
 caller-selected directory, avoid path traversal and unsafe overwrites, and

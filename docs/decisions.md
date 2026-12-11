@@ -360,19 +360,37 @@ the user's machine is offline are deployment follow-ups. See the
 
 ## Network privacy and performance
 
-- Do not make local execution depend on direct networking. Provide a shared
-  outbound interface that can support HTTP or SOCKS proxies and system VPNs,
-  with configurable routing for discovery, retrieval, and model calls.
-- Support a policy that requires the configured proxy and fails closed when it
-  cannot be used. DNS, redirects, and applicable traffic must be considered and
-  tested, not assumed to follow the desired route.
+- Route every outbound HTTP(S) request made by the application through one
+  shared transport and its configured privacy policy. This covers search,
+  metadata and pricing lookups, full-text retrieval, provider calls, and all
+  redirects and retries. Any SDK or helper that sends requests must use that
+  same configured transport.
+- Support configurable HTTP and SOCKS proxies and routing through a system
+  VPN. Select the route before dispatch. When the policy requires a particular
+  route, fail closed if it is unavailable or cannot be verified, including
+  after a redirect, retry, or tunnel failure. Destination DNS follows the
+  policy. Use proxy-side DNS when required, and enforce required VPN routing
+  at the operating-system boundary. Permit direct connections only when the
+  configured policy explicitly allows them. Ignore environment proxy bypasses
+  and SDK defaults that conflict with the policy.
+- Check each redirect destination against the same policy before sending a
+  request. Bind credentials to authorized origins, isolate sessions by source
+  and transport profile, and minimize identifying request data and logs.
+  Preserve TLS certificate validation. Authenticated endpoints can still
+  associate requests with the account. [HTTP redirect and privacy guidance](https://www.rfc-editor.org/rfc/rfc9110.html#section-15.4) ·
+  [Proxy-side DNS example](https://curl.se/libcurl/c/CURLOPT_PROXYTYPE.html)
 - Design reusable browser-resembling transport profiles, including relevant
   TLS and HTTP characteristics, independently of source adapters and workflow.
   Validate observed JA3/JA4 behavior against an endpoint under the operator's
-  control; do not promise a fixed fingerprint or anonymity.
-- Bound concurrency and request rates; use backoff and retry limits. Isolate
-  cookies or sessions as appropriate, minimize sensitive logs, and provide a
-  network preflight. Proxy routing and transport choices may affect latency.
+  control. Connection and request characteristics can still be correlated.
+- Bound concurrency and request rates. Use backoff, retry limits, and a network
+  preflight. Proxy routing and transport choices may affect latency.
+
+Before enabling live integrations, use controlled endpoints to verify the
+observed route and DNS path for search, metadata, and downloads, including the
+Sci-Hub adapter. Test redirects across origins, retries, and a required proxy
+or VPN becoming unavailable mid-request. Confirm that direct egress is blocked
+when a required route fails and that credentials stay within authorized origins.
 
 ## Full-text retrieval limits
 
@@ -392,10 +410,10 @@ the [budget and recovery rules](#budget-and-recovery-rules) for billable retries
 
 ## Sci-Hub library
 
-- Build a project-owned library rather than adopt any of the Sci-Hub projects
-  reviewed so far as a dependency. Reuse the framework's browser-resembling
-  transport library and support explicitly configured proxy routing, including
-  fail-closed operation when required.
+- Build a project-owned library. Require the caller's configured shared
+  transport, so every landing page request, metadata lookup, redirect, retry,
+  and file download inherits the application's privacy policy. The library
+  relies on that transport for all network access.
 - Extract available paper metadata for downstream processing and retain
   provenance and uncertainty. Provide structured, actionable errors to callers
   rather than swallowing failures or treating all failures as a missing paper.

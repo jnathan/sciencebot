@@ -662,6 +662,36 @@ includes the WAL-reset fix. [Budget prototype](../experiments/budget_recovery.py
 [SQLite busy-handler behavior](https://www.sqlite.org/c3ref/busy_handler.html) ·
 [SQLite WAL-reset fix](https://www.sqlite.org/wal.html#the_wal_reset_bug)
 
+## Shared transport verification
+
+The repository audit found direct `http.client.HTTPSConnection` calls in the
+standalone OpenAI and Vercel cost runners. The runs established facts about
+forecasting, usage, and settlement. Shared transport routing, DNS behavior,
+and fail-closed coverage still require implementation and testing. The
+Sci-Hub library will receive its transport from the application.
+[OpenAI runner](../experiments/cost_openai_validation.py) ·
+[Vercel runner](../experiments/cost_vercel_validation.py) ·
+[Sci-Hub library boundary](architecture.md#sci-hub-library-boundary)
+
+Backend selection must account for destination DNS and environment proxy
+bypasses. For example, libcurl distinguishes local SOCKS5 name resolution
+from proxy-side name resolution, and `NO_PROXY` can bypass a configured proxy
+unless the client sets an explicit override. HTTP redirect handling also needs
+destination checks and credential scoping. [libcurl proxy modes](https://curl.se/libcurl/c/CURLOPT_PROXYTYPE.html) ·
+[libcurl proxy bypass](https://curl.se/libcurl/c/CURLOPT_NOPROXY.html) ·
+[HTTP redirect guidance](https://www.rfc-editor.org/rfc/rfc9110.html#section-15.4)
+
+For the first acceptance run, record the observed source IP and destination DNS
+path using controlled endpoints and a controlled proxy. Exercise search,
+metadata, and retrieval paths, including the Sci-Hub adapter, through the same
+transport. Repeat with a cross-origin redirect, a proxy bypass environment
+setting, and a required proxy or VPN failure during a request and its retry.
+Verify that the direct path sees no traffic and that the redirected origin
+receives only credentials authorized for it. Backend choice and the deployment's
+VPN enforcement mechanism remain open. Authenticated services can still identify
+the account. [Network privacy policy](decisions.md#network-privacy-and-performance) ·
+[Account identification with routed traffic](https://support.torproject.org/tor-browser/security/using-tb-safely/)
+
 ## Remaining research questions
 
 - What source-specific terms, account entitlements, and endpoint-level quotas

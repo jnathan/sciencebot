@@ -50,6 +50,14 @@ to preserve pauses, pending approvals, and interrupted paid attempts.
 [V1 job lifecycle](decisions.md#v1-job-lifecycle) ·
 [Worker acceptance cases](research.md#jobs-after-client-disconnect)
 
+Use the shared transport boundary when moving from saved pages to live HTTP.
+Configure search, retrieval, provider clients, and the Sci-Hub library through
+that boundary. Validate required routes, destination DNS, and credential
+scoping with controlled endpoints before live integrations. The transport
+backend and deployment VPN enforcement still need to be selected.
+[Network privacy policy](decisions.md#network-privacy-and-performance) ·
+[Transport audit and acceptance cases](research.md#shared-transport-verification)
+
 Run the existing baseline from the repository root with
 `python3 -B -m unittest discover -s experiments -p 'test_*.py' -v`. It exercises
 the SQLite budget prototype and a simulated Gateway response. The Vercel
@@ -129,11 +137,14 @@ read-only reconciliation. The local test baseline runs without credentials.
   have not been selected or validated. Preserve the original PDF for checking.
 - Specify source selection defaults and approval behavior, source-specific
   access policies, and how source and pricing information will be refreshed.
-- Investigate transport implementations and test fail-closed proxy routing, DNS,
-  redirects, timeouts, and observable TLS/HTTP fingerprints. Test the provisional
-  300-second retrieval deadline on slow links and verify that redirects and
-  retries respect the configured [retrieval limits](decisions.md#full-text-retrieval-limits).
-  Browser resemblance and a VPN or proxy do not guarantee anonymity.
+- Implement the shared transport for every application HTTP request, including
+  search and the Sci-Hub library. Verify routes, DNS, redirects, credential
+  isolation, and fail-closed behavior with controlled endpoints before live
+  integrations. The standalone OpenAI and Vercel cost experiments use direct
+  HTTPS connections, so their results cover cost and recovery only. Test the
+  provisional 300-second retrieval deadline on slow links.
+  [Network privacy policy](decisions.md#network-privacy-and-performance) ·
+  [Retrieval limits](decisions.md#full-text-retrieval-limits)
 - Design and eventually validate the project-owned Sci-Hub library, including
   current source behavior, metadata and identity checks, trusted destinations,
   safe file handling, structured errors, and shared transport integration.

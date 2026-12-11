@@ -45,9 +45,10 @@ text.
   provenance, and links between findings and supporting passages.
 - **Efficient use of models:** Use deterministic software for routine work and
   focused model calls for tasks that benefit from interpretation or judgment.
-- **Privacy and network control:** Plan for configurable proxies, fail-closed
-  routing when required, and reusable browser-resembling transport profiles.
-  These controls do not by themselves guarantee anonymity.
+- **Privacy and network control:** Route application HTTP requests through a
+  shared transport with configurable proxies, fail-closed required routes, and
+  reusable browser-resembling profiles. Search adapters and the project-owned
+  Sci-Hub library inherit that policy.
 - **Reliable retrieval:** Develop a project-owned Sci-Hub library with shared
   transport, timeouts, careful download handling, metadata extraction, and
   useful errors for callers.
