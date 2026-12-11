@@ -274,8 +274,13 @@ Further documentation reviewed 2026-12-10:
 
 #### Proposed planning and accounting model
 
-These are proposals for discussion, not implemented behavior or approved
-decisions. For each research stage, estimate the number of operations and input,
+The operator chose a phased approach: set a provisional overall budget as a
+guideline and spending limit for planning, use planning to suggest the actual
+overall budget, and preserve completed work for resumption if the budget needs
+to grow. Planning expenditure counts toward the approved overall budget. See
+decisions.md for the decision.
+The accounting mechanics below remain proposals, not implemented behavior.
+For each research stage, estimate the number of operations and input,
 output, cached or other relevant units, and multiply by the applicable price
 for the actual provider, model, service tier and route. Add known tool fees,
 retries and attributable infrastructure; separately identify shared charges,
@@ -312,9 +317,9 @@ Pause new covered work when the available budget cannot cover a conservative
 reservation, pricing is unknown or stale under the chosen policy, or uncertain
 charges make the remaining allowance insufficient. Already submitted work,
 unmetered services, changing rates, and provider reporting delays mean an
-application budget is not an absolute invoice guarantee. Planning calls need a
-separate approved allowance or explicit inclusion in the objective budget;
-the operator must choose how to handle unknown costs and shared infrastructure.
+application budget is not an absolute invoice guarantee. Planning calls count
+against the provisional budget and the eventual approved objective budget; the
+operator must choose how to handle unknown costs and shared infrastructure.
 
 Code is not needed to establish this proposal. Later, use deterministic tests
 with fake providers to check arithmetic, cached-token accounting, concurrent
@@ -445,7 +450,7 @@ headings and a split numeric table cell. Page-level retrieval checks are too
 coarse to establish an evidence-retrieval improvement. Keep extraction and
 retrieval quality as separate variables in future evaluations.
 
-First-version conclusion: prototype a replaceable local layout-aware extractor
+Conclusion of the five-paper pilot: prototype a replaceable local layout-aware extractor
 with original PDF and provenance retained, using PyMuPDF 2.2 as a provisional
 candidate, not a validated production choice. Use keyword retrieval as the
 initial baseline and leave embeddings optional pending stronger evidence. The
@@ -454,6 +459,38 @@ extraction testing, [olmOCR-bench](https://github.com/allenai/olmocr/tree/main/o
 provides machine-checkable reading-order, table and math tests; suitability and
 licensing for this project still need review. See decisions.md for the chosen
 prototype boundaries and remaining release checks.
+
+### Independently annotated evidence retrieval
+
+On 2026-12-11 UTC, the project compared local BM25 with BM25 plus BGE-small
+on two published development sets. QASPER tests locating paragraphs within
+a known NLP paper. SciFact tests locating supporting and contradicting
+sentences across a collection of scientific abstracts. Search scope, source
+units, inclusion rules and the comparison were fixed before inspecting
+rankings for each dataset. The [benchmark report](../experiments/evidence-retrieval-benchmarks.md)
+records the task-specific scores, resource measurements, examples of relevant
+unmarked evidence, data sources, limitations and reproduction commands.
+
+### Citations checked against original PDFs
+
+The [PDF-to-citation experiment](../experiments/2026-12-11-pdf-citations.md)
+reopened hash-verified originals and checked the retrieved regions visually.
+All six initial questions reached the reference page within five results.
+Three returned enough evidence in the region itself. Adding a nearby visual
+object recovered the missing table, formula and plot. In a follow-up pair,
+both questions retrieved the same panel of a two-panel figure, so one claim
+still required manual selection.
+
+The subsequent [caption-to-panel test](../experiments/2026-12-11-caption-panels.md)
+used five previously untested PDFs. Both methods found all five numbered
+captions. Nearest-picture selection isolated 0/10 requested panels. Using
+printed labels and layout isolated 4/10, with two clipped crops and four
+unresolved queries. A missing-panel control exposed an axis variable mistaken
+for a label. One clipped legend passed the area threshold and failed visual
+review. These results informed the decision to defer
+[automatic panel citations](decisions.md#using-retrieved-evidence) to a future version.
+
+## Remaining research questions
 
 - What source-specific terms, account entitlements, and endpoint-level quotas
   apply to the intended deployment, and how do live integrations behave?

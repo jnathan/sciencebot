@@ -5,6 +5,8 @@ as proposals remain open to validation.
 
 ## Product and framework
 
+- Use Python as the initial implementation language for Sciencebot. Revisit
+  this choice if there is a strong reason to use another language.
 - Build a working research assistant on a reusable framework, rather than a
   framework without an end-to-end application. Scientific-paper discovery,
   retrieval, processing, and analysis are in scope.
@@ -46,6 +48,29 @@ as proposals remain open to validation.
   they improve evidence retrieval until an independently labeled comparison
   supports it. The pilot did not measure citation correctness or recall.
 
+## Using retrieved evidence
+
+- Search the identified paper version when the question names a paper. For a
+  question about the literature, search the objective's local collection and
+  retain the set of papers searched. A finding about absence of evidence must
+  state that scope.
+- Retrieve passages with stable source locations. Give the reader access to
+  the surrounding paragraph, section, table headers or caption when needed.
+  Record the cited span separately from additional reading context. If a
+  page or finer location is unavailable, use the locator actually verified.
+- Automatic citations to individual figure panels are a future-version goal.
+  For v1, cite the verified PDF page and figure number when available. Include
+  a panel label only after checking the label and the evidence for the claim
+  in the original figure. If the claim depends on a panel that cannot be
+  verified, report the evidence gap.
+- Check the source text against the proposed claim before citing it. Preserve
+  the comparison group, units, direction and qualifications, and inspect the
+  original PDF for uncertain extraction or visual and numerical evidence.
+  For a cross-paper claim, check each contributing paper. Present supporting
+  and conflicting findings with their own citations. When no adequate
+  passage can be verified, report insufficient evidence in the searched
+  material. A rank or similarity score alone cannot resolve that question.
+
 ## Interactive cost planning
 
 - Before substantial research, the assistant should gather information from
@@ -60,11 +85,19 @@ as proposals remain open to validation.
 - Record the estimate as structured data: workload, assumptions, per-stage
   ranges, exclusions, pricing provenance and dates, and approved cap. Identify
   unknown prices and charges rather than assuming they are free.
-- Planning itself may incur costs. A proposed approach is an operator-set
-  planning allowance or approval before billable planning calls. During
-  execution, track reported usage, update forecasts, reserve for calls, and
-  pause when the approved cap is likely to be exceeded. Exact enforcement and
-  treatment of unobservable charges require further design.
+- Use phases: the operator sets a provisional overall budget as a planning
+  guideline and spending limit for planning. Planning informs the proposed
+  scope and actual overall research budget, which the operator approves before
+  execution. Planning expenditure counts toward that total; do not assume a
+  fixed planning percentage or an established budget size. If the planning
+  limit is insufficient, pause and preserve completed work for a possible
+  operator-approved increase.
+- During execution, track reported usage, update forecasts, reserve for calls,
+  and pause when the approved cap is likely to be exceeded. Preserve completed
+  steps and their results so the operator can increase the budget and resume
+  from the last completed step. Exact checkpoint boundaries, recovery of
+  interrupted steps, enforcement and treatment of unobservable charges require
+  further design.
 - Use a workload-based cost model with low, base, and high scenarios. Expose
   assumptions and make the workload drivers adjustable so projections can be
   refined. Scenarios set expectations; they are not calibrated probability
@@ -125,8 +158,7 @@ as proposals remain open to validation.
   stalled operations can terminate. Apply bounded retries through the workflow.
 - Handle output paths and untrusted remote filenames carefully, prevent
   accidental overwrites, validate downloaded artifacts, and avoid leaving
-  partial files as completed downloads. Exact APIs and implementation language
-  remain open.
+  partial files as completed downloads. The library API remains open.
 
 ## Open decisions
 

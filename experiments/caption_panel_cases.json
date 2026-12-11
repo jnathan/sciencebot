@@ -1,0 +1,47 @@
+{
+  "1406.2661v1": {
+    "sha256": "ff5819e3a7b713c3bd3107b7de3d51fe0a347aa5d8444f0efdcf2345ef0a8b63",
+    "figure": 1, "page": 3, "caption_start": [108, 475],
+    "panels": {"a": [115,345,193,442], "b": [216,345,291,442], "c": [315,345,387,442], "d": [426,345,498,442]},
+    "queries": [
+      {"cue":"a","target":"a","check":"Oscillating discriminator curve with the first pair of overlapping distributions and its sample mapping."},
+      {"cue":"b","target":"b","check":"Updated descending discriminator with the second sample mapping."}
+    ]
+  },
+  "1312.6114v1": {
+    "sha256": "1a320bb73327d1ccb5d8df2d290ade85f80a22e2131635b2d87b5df9b6994153",
+    "figure": 3, "page": 8, "caption_start": [108,333],
+    "panels": {"a":[130,128,256,304], "b":[269,84,486,303]},
+    "queries": [
+      {"cue":"a","target":"a","check":"Grid of Frey faces from the learned manifold."},
+      {"cue":"b","target":"b","check":"Grid of handwritten MNIST digits from the learned manifold."}
+    ]
+  },
+  "1602.03837v1": {
+    "sha256": "e5e864c23d015b69be17e5b5d51b5b462d2829353a867513414b6728f54589c4",
+    "figure": 1, "page": 2, "caption_start":[52,575],
+    "panels": {"top left":[99,175,307,275],"top right":[309,175,517,275], "second left":[99,277,307,376],"second right":[309,277,517,376],"third left":[99,378,307,427],"third right":[309,378,517,427],"bottom left":[99,433,307,532],"bottom right":[309,433,517,532]},
+    "queries": [
+      {"cue":"top left","target":"top left","check":"Observed Hanford strain trace and its single H1 legend."},
+      {"cue":"top right","target":"top right","check":"Livingston strain trace overlaid with the shifted and inverted Hanford trace and its two-entry legend."}
+    ]
+  },
+  "1502.03167v1": {
+    "sha256": "4591881ed6e7b3815eaa7c13cb8d8cc1c807ca5411150c11d11f718e6ba48949",
+    "figure":1, "page":6, "caption_start":[72,111],
+    "panels":{"a":[72,35,138,86],"b":[140,37,219,85],"c":[221,37,299,85]},
+    "queries":[
+      {"cue":"a","target":"a","check":"Accuracy plot with both learning curves and the legend."},
+      {"cue":"b","target":"b","check":"Three activation-percentile curves for the network without batch normalization."}
+    ]
+  },
+  "1508.06576v1": {
+    "sha256":"f2b8bcdbba12b12dacb3a81834c42712d4a7464b99842127c05595d94e5a6611",
+    "figure":1, "page":3, "caption_start":[77,461],
+    "panels":{"content a":[236,282,290,367],"content b":[297,282,351,367],"content c":[358,282,412,367],"content d":[419,282,473,367],"content e":[480,282,534,367],"style a":[236,110,290,150],"style b":[297,110,351,150],"style c":[358,110,412,150],"style d":[419,110,473,150],"style e":[480,110,534,150],"input style":[162,169,231,223],"input content":[162,242,231,294],"network":[236,198,535,268]},
+    "queries":[
+      {"cue":"content reconstructions a","target":"content a","check":"First content reconstruction of the town and its enlarged roof detail."},
+      {"cue":"content reconstructions b","target":"content b","check":"Second content reconstruction of the town and its enlarged roof detail."}
+    ]
+  }
+}

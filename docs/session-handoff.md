@@ -1,17 +1,17 @@
 # Session handoff
 
-Updated 2026-12-10. The project is in the design stage; no assistant, framework,
-transport library, or retrieval code has been implemented. The current branch
-is `design-0.1`. Before this session's handoff commit, the branch and its
-recorded upstream were at `516f7f6`; verify the current repository state and
-remote before relying on that historical snapshot. The scripts under
-`experiments/` are research prototypes, not application components.
+Updated 2026-12-11 UTC. The project is in the design stage. The current branch
+is `design-0.1`. At the start of the evidence retrieval comparison, its HEAD
+and locally recorded upstream were at `a9c24b4`. The scripts under
+`experiments/` are research prototypes. The application framework, transport,
+retrieval and citation verification components still await implementation.
 
 The operator wants to continue discussing the open research questions before
 choosing the assistant's first research task. The agreed direction and open
 design choices are in [decisions.md](decisions.md), component boundaries in
 [architecture.md](architecture.md), and source research and candidate reviews
 in [research.md](research.md). The top-level unit is a **research objective**.
+Python is the initial implementation language.
 
 ## Outstanding work
 
@@ -21,8 +21,14 @@ in [research.md](research.md). The top-level unit is a **research objective**.
   priorities and tradeoffs with the operator rather than assume the first task.
 - The operator selected provider pricing and cost planning for discussion.
   Preliminary provider findings and an unapproved accounting proposal are in
-  research.md. Resolve treatment of planning costs, unknown prices and shared
-  infrastructure with the operator; no pricing code or live account tests exist.
+  research.md. The operator sets a provisional overall budget as a guideline
+  and spending limit for planning; planning costs count toward the eventual
+  approved overall budget. Work must be resumable if a budget proves too small.
+  Resolve unknown prices and shared infrastructure; no pricing code or live
+  account tests exist.
+- Preserve completed steps and results when work pauses for budget reasons, and
+  allow resumption after an approved budget increase. Checkpoint boundaries,
+  interrupted operations and durable job persistence still need design.
 - Bai et al.'s error bars describe coding-run variability, not transferable
   prediction intervals or a defensible universal safety multiplier. The operator
   selected a workload model with three scenarios, tracking projection accuracy
@@ -34,12 +40,12 @@ in [research.md](research.md). The top-level unit is a **research objective**.
   complete research objectives. Follow up with a representative pre-registered
   comparison and assess extraction quality; model trials need an approved
   allowance and configured access.
-- The operator selected a first-version RAG workflow over a persistent local
-  paper/passage index with source provenance. Compare keyword-only against
-  hybrid keyword-plus-embedding retrieval on evidence recall, citation
-  correctness, time, and cost; model choice and whether embeddings are a default
-  remain open. Experiments in experiments/ are exploratory, not proof of
-  scientific evidence retrieval quality.
+- The first-version RAG design uses a persistent local passage index with
+  source provenance. An independently labeled [retrieval comparison](../experiments/evidence-retrieval-benchmarks.md)
+  now covers within-paper questions and collection-wide claims. Use its
+  results and the retrieval section of decisions.md to resume. Application
+  validation still needs citation checks on the intended corpus and
+  multi-paper synthesis.
 - A follow-up ten-question labeled-passage comparison is documented in
   experiments/2026-12-10-retrieval-evaluation.md. Its labels are incomplete,
   and spot-checks found alternative evidence, so do not interpret exact-label
@@ -49,8 +55,19 @@ in [research.md](research.md). The top-level unit is a **research objective**.
   search hits are not evidence recall. PyMuPDF 2.2 is selected as a provisional
   local prototype candidate behind a replaceable adapter, subject to quality
   and AGPL/commercial licensing review before shipping. No application extractor
-  has been implemented. Use keyword retrieval as the prototype baseline and
-  evaluate hybrid on independently labeled evidence before making it a default.
+  has been implemented. The new retrieval benchmarks used dataset text and
+  therefore do not validate PDF extraction or source-page coordinates.
+- The [PDF-to-citation experiment](../experiments/2026-12-11-pdf-citations.md)
+  checked original PDF regions on five papers. Three of six initial questions
+  returned sufficient evidence within five results. Adding a table, formula or
+  plot from the first result’s page recovered the other three. A follow-up
+  query returned the wrong panel of the correct figure.
+- The [unseen-PDF panel test](../experiments/2026-12-11-caption-panels.md)
+  located 5/5 captions and isolated 4/10 requested panels using printed
+  labels and geometry. Two crops were clipped and four requests remained
+  unresolved. [Automatic panel citations are deferred to a future version](decisions.md#using-retrieved-evidence).
+  When that work resumes, test crop boundaries against rendered figures and
+  check printed labels against captions, including the false match to a variable.
 - Structured extraction means records for document elements and relationships
   with source version and locations where available; Markdown is a readable
   derived view. The exact schema, coordinate reliability and converter output
@@ -65,8 +82,8 @@ in [research.md](research.md). The top-level unit is a **research objective**.
 - Design and eventually validate the project-owned Sci-Hub library, including
   current source behavior, metadata and identity checks, trusted destinations,
   safe file handling, structured errors, and shared transport integration.
-- Decide the implementation language, initial research task, human approval
-  points, and whether initial jobs must continue after a user disconnects. A
+- Decide the initial research task, human approval points, and whether initial
+  jobs must continue after a user disconnects. A
   durable local database and in-process worker are a proposal, not a final
   implementation decision.
 

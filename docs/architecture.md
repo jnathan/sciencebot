@@ -53,13 +53,23 @@ claims and supporting passages, including page references where available.
   retrieve relevant passages for focused analysis. A persistent local passage
   index supports retrieval-augmented generation; retain source version and
   available section/page locations and allow expansion to surrounding context.
-  Compare keyword-only and keyword-plus-embedding retrieval before selecting
-  an embedding backend. Generated analyses are distinct from source evidence.
+  A question about a named paper searches that version. A collection question
+  searches the papers selected for the objective. Record the scope with the
+  results so a search limited to one paper cannot imply a collection-wide finding.
+  Keep generated analyses separate from the source index. A retrieval result
+  identifies the exact indexed passage, the extraction version and any
+  available page or section locator. Expand
+  neighboring text or table headers when needed to interpret a passage and
+  count the expanded text against the context budget.
   An initial local layout-aware PDF adapter should retain the original PDF,
   extraction version and configuration, page and finer provenance when
   available, and a structured representation alongside a Markdown view.
   Index context-aware passages; record extraction gaps and preserve the source
   for verification of tables, figures, equations and numerical claims.
+  Before citing a finding, reopen its source location and check that the
+  passage supports the claim as written, including its subject, conditions
+  and direction. Preserve contrary findings with their own sources. If the
+  retrieved material is insufficient, record the gap and the search scope.
 - **Workflow and jobs:** persist dependencies, state, outputs, errors, attempts,
   and attributable costs. Support interruption, cancellation, bounded retries,
   and operator input. A proposed initial implementation is a durable local

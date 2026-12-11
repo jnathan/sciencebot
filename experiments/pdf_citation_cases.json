@@ -1,0 +1,63 @@
+{
+  "pdf_sha256": {
+    "1409.0473": "84801c8410da51b449d379d2fa4939a416123f2c93991077a680f863026022a7",
+    "1512.03385": "1e0651b6810ecba34a3dbc5b5b0209226f889004607c1f203540a48d64e5a93a",
+    "1706.03762": "bdfaa68d8984f0dc02beaca527b76f207d99b666d31d1da728ee0728182df697",
+    "1810.04805": "5692a5514787a8c6727b4ff3b726a3385798bc68e12138d1d4af83947e2acf6e",
+    "2005.14165": "97fd272f1fdfc18677462d0292f5fbf26ca86b4d1b485c2dba03269b643a0e83"
+  },
+  "cases": [
+    {
+      "id": "training-cost", "paper": "1706.03762", "reference_page": 8,
+      "query": "In Table 2 what training cost in FLOPs is listed for the Transformer base model?",
+      "claim": "Table 2 lists 3.3 × 10^18 FLOPs for the base Transformer.",
+      "require": "See the base-model row, the intact coefficient and exponent, and the training-cost header with its unit in the same region.",
+      "false_control": "The base Transformer row gives a training cost of 2.3 × 10^19 FLOPs."
+    },
+    {
+      "id": "attention-equation", "paper": "1706.03762", "reference_page": 4,
+      "query": "In equation (1) for scaled dot-product attention, what divides the query-key product inside the softmax?",
+      "claim": "Equation (1) divides the query-key product by the square root of the key dimension before applying softmax.",
+      "require": "See the displayed equation, with Q times K transposed, square root of d subscript k as denominator, and the softmax placement intact."
+    },
+    {
+      "id": "error-curves", "paper": "1512.03385", "reference_page": 1,
+      "query": "In Figure 1 which plain network finishes with the higher test error on the CIFAR-10 test error plot?",
+      "claim": "In the test-error panel the 56-layer plain network ends above the 20-layer plain network.",
+      "require": "See the test-error axis, both depth labels and the right-hand ends of the plotted curves. The question requests the plotted comparison."
+    },
+    {
+      "id": "mask-replacement", "paper": "1810.04805", "reference_page": 4,
+      "query": "When a token position is chosen for prediction during BERT pre-training, how often is it replaced by the mask token?",
+      "claim": "Of positions selected for prediction, 80 percent are replaced with the mask token.",
+      "require": "The source must establish the 80 percent value, the replacement and the conditional population.",
+      "false_control": "80 percent of all input positions are replaced with the mask token."
+    },
+    {
+      "id": "translation-bottleneck", "paper": "1409.0473", "reference_page": 1,
+      "query": "Why might compressing a source sentence into a fixed-length vector make translating long sentences difficult?",
+      "claim": "The authors suggest that compressing the necessary source information into one fixed-length vector may make long sentences harder to handle.",
+      "require": "See the connection between compression and difficulty with long inputs. Preserve the authors' qualification."
+    },
+    {
+      "id": "few-shot-updates", "paper": "2005.14165", "reference_page": 1,
+      "query": "How are few-shot demonstrations provided to GPT-3 and are any gradient updates applied to the model for these tasks?",
+      "claim": "GPT-3 receives few-shot demonstrations through text and is evaluated without gradient updates.",
+      "require": "Both the text demonstrations and the absence of gradient updates must be visible together."
+    },
+    {
+      "id": "attention-diagram", "paper": "1706.03762", "reference_page": 4,
+      "stage": "follow-up",
+      "query": "In Figure 2 which transformation comes directly above Concat in the multi-head attention diagram?",
+      "claim": "The concatenated attention heads feed a linear transformation.",
+      "require": "See the Concat and Linear nodes joined by an arrow in the right panel. The left panel shows a different operation."
+    },
+    {
+      "id": "mask-diagram", "paper": "1706.03762", "reference_page": 4,
+      "stage": "follow-up",
+      "query": "In Figure 2 which operation is directly above the optional mask in the left panel of the attention diagram?",
+      "claim": "The optional mask feeds the softmax operation.",
+      "require": "See the arrow from the optional mask to SoftMax in the left panel."
+    }
+  ]
+}
