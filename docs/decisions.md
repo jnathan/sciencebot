@@ -17,6 +17,34 @@ as proposals remain open to validation.
   using focused model calls, storing intermediate results outside model context,
   and reusing valid prior work. Cache reuse must account for dependencies such as
   the question, document version, model, and instructions.
+- Include retrieval-augmented research in the first version: retain papers and
+  searchable passages with provenance, retrieve relevant context, and link
+  claims to source evidence. Start evaluation with local keyword retrieval and
+  compare it with hybrid keyword and embedding retrieval; embedding model,
+  index implementation, and inclusion as a default depend on evaluation.
+
+## First-version document extraction
+
+- Use a local, layout-aware PDF extraction adapter for the initial prototype.
+  PyMuPDF 2.2's Markdown converter is the working prototype candidate because
+  it improved the observed column-order problem, not because it has passed a
+  representative accuracy evaluation. It has AGPL-3.0/commercial licensing;
+  evaluate the intended distribution and dependencies before adopting it as a
+  shipped dependency. Keep the adapter replaceable and evaluate alternatives.
+- Preserve the original PDF and its version/hash as authoritative. Retain a
+  structured representation with available page and location metadata and a
+  human-readable Markdown view; do not treat Markdown as a faithful archive.
+  Cache extraction by PDF content, converter version, configuration and model
+  assets, and invalidate dependent indexes when those change.
+- Use structure-aware passages and retain context and page provenance where
+  available. Flag missing or uncertain extraction and do not infer that empty
+  output means an empty paper. Treat tables, numeric values, equations, figures
+  and uncertain reading order as requiring source verification; record failures
+  or unsupported content rather than silently asserting fidelity.
+- The first prototype can use local keyword retrieval as a baseline. Retain a
+  replaceable interface for embeddings and hybrid retrieval, but do not claim
+  they improve evidence retrieval until an independently labeled comparison
+  supports it. The pilot did not measure citation correctness or recall.
 
 ## Interactive cost planning
 
@@ -37,6 +65,24 @@ as proposals remain open to validation.
   execution, track reported usage, update forecasts, reserve for calls, and
   pause when the approved cap is likely to be exceeded. Exact enforcement and
   treatment of unobservable charges require further design.
+- Use a workload-based cost model with low, base, and high scenarios. Expose
+  assumptions and make the workload drivers adjustable so projections can be
+  refined. Scenarios set expectations; they are not calibrated probability
+  intervals unless supported by evidence.
+- Track projection quality by preserving forecasts, their assumptions and
+  versions, actual costs and usage, and completion or interruption outcomes.
+  Compare like with like and retain scope changes so future versions can use
+  observations to improve projections. Automatic calibration is a future
+  possibility, not a first-version requirement or an established accuracy claim.
+- Offer a bounded pilot to inform estimates. Let the operator choose to examine
+  more papers for a deeper pilot, with its cost and limits visible and accounted
+  for in an approved allowance. Pilot size and selection affect what it can
+  represent; a larger sample does not by itself guarantee accuracy.
+- Enforce the approved budget separately from the forecast. Account for
+  committed and uncertain costs and reserve for covered work before dispatch;
+  pause when the next operation cannot be funded under the chosen policy.
+  Specify coverage, behavior for unknown charges, and provider limitations
+  rather than presenting an estimate as a spending guarantee.
 
 ## Workflow and completion
 

@@ -30,6 +30,11 @@ claims and supporting passages, including page references where available.
   operator dialogue, inspect configured services and limits, consult current
   pricing and other useful external information, and produce a reviewable plan
   with cost ranges, assumptions, exclusions, and a proposed spending cap.
+  Model workload drivers explicitly and present low, base, and high scenarios.
+  Offer a bounded pilot with an operator-adjustable number of papers, subject
+  to an approved allowance. Preserve forecast snapshots, assumptions, scope
+  changes, actual usage and costs, and outcomes to assess projection quality
+  and support future calibration.
 - **Discovery and identification:** use replaceable adapters for interfaces
   such as arXiv, Semantic Scholar, and PubMed/Entrez; normalize identifiers and
   deduplicate results while preserving source records and uncertainty. Source
@@ -45,12 +50,24 @@ claims and supporting passages, including page references where available.
 - **Document processing and analysis:** extract text and, where supported,
   figures, tables, and references. Preserve context and expose extraction
   uncertainty. Store documents and intermediate results outside model context;
-  retrieve relevant passages for focused analysis.
+  retrieve relevant passages for focused analysis. A persistent local passage
+  index supports retrieval-augmented generation; retain source version and
+  available section/page locations and allow expansion to surrounding context.
+  Compare keyword-only and keyword-plus-embedding retrieval before selecting
+  an embedding backend. Generated analyses are distinct from source evidence.
+  An initial local layout-aware PDF adapter should retain the original PDF,
+  extraction version and configuration, page and finer provenance when
+  available, and a structured representation alongside a Markdown view.
+  Index context-aware passages; record extraction gaps and preserve the source
+  for verification of tables, figures, equations and numerical claims.
 - **Workflow and jobs:** persist dependencies, state, outputs, errors, attempts,
   and attributable costs. Support interruption, cancellation, bounded retries,
   and operator input. A proposed initial implementation is a durable local
   database with an in-process worker; a separate queue service is not required
   initially.
+  Enforce an approved budget independently of the forecast, including covered
+  in-flight reservations and uncertain charges, and pause work when the next
+  operation cannot be funded under the configured policy.
 - **Outbound networking:** route source adapters through a shared transport
   interface, with configurable direct or proxy routing, timeouts, rate limits,
   and reusable transport profiles. The interface should allow later backends.

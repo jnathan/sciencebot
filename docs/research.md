@@ -236,6 +236,225 @@ validate identity and artifacts without exposing sensitive queries in logs.
 
 ## Questions for subsequent investigation
 
+### Provider pricing and cost planning
+
+Documentation checked 2026-12-10; no account access or live API calls were
+tested. OpenAI documents an [organization costs endpoint](https://developers.openai.com/api/reference/resources/admin/subresources/organization/subresources/usage/methods/costs)
+with daily buckets and grouping options, and its [CLI documentation](https://developers.openai.com/api/reference/cli)
+states that admin endpoints use a separate admin API key. Vercel documents a
+[billing charges API](https://vercel.com/changelog/access-billing-usage-cost-data-api)
+with daily granularity. These aggregate records can help reconcile costs, but
+their existence alone does not establish account access, immediate reporting,
+or attribution to an individual research objective. Per-request accounting,
+price discovery, shared infrastructure charges, and unknown costs remain open.
+
+Further documentation reviewed 2026-12-10:
+
+- OpenAI's [usage guidance](https://help.openai.com/en/articles/10478918-reviewing-api-usage-and-costs)
+  documents per-response usage fields; reporting varies by endpoint and recent
+  dashboard activity can be delayed. [Pricing](https://platform.openai.com/pricing/)
+  depends on the selected model and usage category; some tools have separate
+  charges. [Prompt caching](https://developers.openai.com/api/docs/guides/prompt-caching)
+  can change input costs, but cache hits should not be presumed. Its
+  [Batch API](https://developers.openai.com/api/docs/guides/batch) offers lower
+  prices for eligible asynchronous requests with a 24-hour turnaround.
+- Vercel's [AI Gateway pricing](https://vercel.com/docs/ai-gateway/pricing)
+  directs users to its model catalog for current rates, with pricing dependent
+  on the provider and model. Its [training material](https://vercel.com/academy/ai-gateway/ai-gateway-pricing)
+  describes a per-response cost field for its illustrated SDK integration;
+  verify field availability and meaning for the chosen interface and billing
+  arrangement. Account-specific rates, credits, fees, and entitlements remain
+  unverified. A paid Vercel account does not determine which route is used.
+- OpenAI documents optional [hard limits](https://help.openai.com/en/articles/9186755-managing-projects-in-the-api-platform)
+  at project and organization level, with enforcement delays, and separate
+  key limits. Vercel [Spend Management](https://vercel.com/docs/spend-management)
+  covers specified team-wide metered usage and requires an enabled action to
+  pause projects; it excludes certain charges. These controls differ from an
+  objective budget and cannot guarantee an exact ceiling for all charges.
+
+#### Proposed planning and accounting model
+
+These are proposals for discussion, not implemented behavior or approved
+decisions. For each research stage, estimate the number of operations and input,
+output, cached or other relevant units, and multiply by the applicable price
+for the actual provider, model, service tier and route. Add known tool fees,
+retries and attributable infrastructure; separately identify shared charges,
+taxes, credits, and other items that cannot be attributed reliably. Present a
+range of scenarios with explicit assumptions, not a statistical confidence
+interval unless supported by measurements. An unknown price or quantity remains
+unknown and prevents claiming a complete upper bound.
+
+For illustration only, 100 calls using 10,000 input and 1,000 output tokens each,
+at hypothetical prices of $2 per million input and $8 per million output,
+cost $2.80 in model tokens: `(1,000,000 * 2 + 100,000 * 8) / 1,000,000`.
+This excludes caching, tool calls, retries, taxes, infrastructure, and other
+fees; it is not a quote or a current provider price.
+
+Record price source, retrieval time, currency, unit, effective date if known,
+model, route, tier, and scope; distinguish a public list rate from an
+operator-supplied contractual rate. Refresh before approval and when material
+settings or rates change. If no reliable machine-readable pricing source is
+established, support operator-supplied prices and preserve provenance rather
+than rely on unverified scraping. Discovery of a supported OpenAI price catalog
+API and Vercel's model-catalog API remains to be researched.
+
+Proposed execution accounting: associate each request attempt with an objective
+and stage, record measured usage and request identifiers without storing
+sensitive prompts, and reserve a conservative amount before starting billable
+work. Atomically account for concurrent reservations. Replace the reservation
+with measured or provider-reported cost where available, while retaining a
+separate uncertain charge for an interrupted request whose outcome is unknown.
+Do not retry it as if it were free. Reconcile aggregates with provider records
+later, explicitly retaining unmatched or shared amounts. Avoid counting the
+same gateway and upstream charge twice; the actual billing route matters.
+
+Pause new covered work when the available budget cannot cover a conservative
+reservation, pricing is unknown or stale under the chosen policy, or uncertain
+charges make the remaining allowance insufficient. Already submitted work,
+unmetered services, changing rates, and provider reporting delays mean an
+application budget is not an absolute invoice guarantee. Planning calls need a
+separate approved allowance or explicit inclusion in the objective budget;
+the operator must choose how to handle unknown costs and shared infrastructure.
+
+Code is not needed to establish this proposal. Later, use deterministic tests
+with fake providers to check arithmetic, cached-token accounting, concurrent
+reservations, missing usage, retries, cancellation and reconciliation; compare
+a small approved billable integration test with real provider records only when
+an implementation and the relevant account access exist.
+
+#### Established estimation practice and agent research
+
+Sources reviewed 2026-12-10. The [FinOps Foundation's planning and estimating
+framework](https://www.finops.org/framework/capabilities/planning-estimating/),
+[forecasting playbook](https://www.finops.org/wg/cloud-cost-forecasting/), and
+[generative-AI cost tracker guidance](https://www.finops.org/wg/how-to-build-a-generative-ai-cost-and-usage-tracker/)
+offer practitioner guidance on estimating workload drivers, measuring unit
+costs, and comparing forecasts with actual spend. The [GAO cost estimating
+guide](https://www.gao.gov/assets/gao-20-195g.pdf) describes documenting
+assumptions and modeling uncertainty and correlations; its capital-program
+context is different from a small research job. These are established guides,
+not evidence of a universal, validated prediction formula for agents.
+
+[Bai et al., 2026](https://arxiv.org/abs/2604.22750), a research preprint on
+coding agents, reports high run-to-run variability and underestimation when
+models predict their own token use. Its findings do not establish an error rate
+for scientific literature research. [TokenCast](https://arxiv.org/abs/2609.35760)
+investigates updating estimates during execution and reports an offline replay
+evaluation; it is research evidence, not a proven production solution for this
+project. Neither study supplies calibrated uncertainty for Sciencebot.
+
+Implication to investigate: begin with stage-level drivers and transparent
+scenarios; run a separately budgeted pilot when useful, compare estimates with
+observed usage and outcomes, and revise forecasts during execution. Preserve
+the pilot's selection method and sample size: a small or unrepresentative sample
+may miss expensive papers and does not justify a statistical confidence claim.
+Track cost alongside coverage and quality, including incomplete objectives.
+Future calibration needs data from comparable tasks and must be revisited when
+models, prices, sources, prompts, or workflow change.
+
+#### Numerical evidence for a first estimator
+
+Reviewed 2026-12-10: [Bai et al. v3](https://arxiv.org/html/2604.22750v3)
+uses eight coding models and four runs per SWE-bench problem for its variability
+analysis. Figure 2 displays per-instance mean plus or minus one standard
+deviation and reports the per-model average of each problem's largest/smallest
+run ratio, approximately 2 across four runs. The abstract reports extreme
+differences up to 30 times. These are run variability statistics, not forecast
+error intervals: neither a 2x nor a 30x multiplier provides a known coverage
+level for a new Sciencebot estimate. For prediction, it reports up to 0.39
+Pearson correlation, consistent underestimation, and prediction overhead that
+varies by model (GPT-5.2 below 6%; some models more than twice execution cost).
+Those are not transferable cost weights or error bars. Its code and data are
+linked from the paper; no analysis of the raw data was performed here.
+
+[TokenCast v2](https://arxiv.org/html/2609.35760v2), Table 3, reports that
+nominal 90% task-start intervals covered 82.0% of its anchor-task outcomes,
+versus 52.7% for self-reported intervals. This is coverage in its particular
+evaluation, not a correction factor for Sciencebot; its later budget-control
+results are an offline replay. Its observation that prior context can be
+re-read in later calls supports counting input per call, rather than counting
+each document once.
+
+#### Concrete v1 estimator design
+
+The operator chose workload-based projections, three scenarios, measurement of
+forecast quality, an adjustable bounded pilot, and enforcement of the approved
+budget independently of forecasts. The following implementation details remain
+proposals, not an empirically calibrated standard:
+
+1. Represent each stage as quantities with explicit low/base/high scenarios:
+   candidate count, selected fraction, full-text availability, calls per item,
+   input and output per call, retries, and per-unit prices. For each scenario,
+   calculate calls times tokens per call times the corresponding rates, plus
+   known per-call and infrastructure charges. Make scenarios internally
+   consistent (for example, high candidate counts can raise later workload);
+   do not add separate stage percentiles and call the sum a 90% interval.
+2. Before local data exists, derive quantities from explicit scope limits,
+   known input sizes and operator inputs; expose unknowns, including remaining
+   workload or prices, rather than silently replace them with zero. No default
+   multiplier has a justified probability of covering the actual cost. A
+   configurable stress scenario can be shown, but its multiplier is an operator
+   assumption, not Bai's statistical result or a guaranteed upper bound.
+3. Offer a separately budgeted pilot. A provisional default is up to 10 papers,
+   with the operator able to select more for a deeper pilot, bounded by the
+   approved allowance and available candidates. Select papers using
+   a recorded method that includes varied lengths and sources where possible.
+   This is an engineering starting point, not a statistically validated sample
+   size. Record refusals, failures, incomplete cases and selection bias as well
+   as actual token usage, per-stage calls, price and document characteristics.
+   Do not claim a probability of coverage from this small sample.
+4. After a pilot or stage completes, retain actual costs and update the
+   remaining workload and per-unit scenarios, including planning and retries.
+   Compare forecast versus actual for completed and interrupted work; preserve
+   versioned assumptions and plan changes. Stratify comparable runs by stage,
+   model, provider, extraction method and workflow. The sample must be relevant
+   to future use; re-evaluate on configuration changes.
+5. Separate the estimated total from the approved cap. Reserve a conservative
+   per-call bound based on known input, permitted maximum output, applicable
+   rates and other bounded charges, before dispatch. Include all in-flight
+   reservations and uncertain charges in available budget. When a credible
+   bound or price is missing, require an explicit policy and operator decision;
+   remaining work pauses if the covered budget cannot fund the next call. This
+   does not cap external fees or already submitted calls outside that bound.
+
+Only consider empirical prediction intervals after enough comparable,
+independently evaluated objectives are available. Measure actual coverage and
+the effect of incomplete runs and workflow changes on held-out data; do not
+label scenario ranges as confidence intervals. A numerical minimum for a
+credible Sciencebot interval has not been established.
+
+An initial no-model-call experiment on five convenience-sampled arXiv PDFs is
+recorded in [paper-lengths](../experiments/2026-12-10-paper-lengths.md), with a
+reproduction script. Extracted full-text token counts varied roughly 6.2-fold;
+the sample is neither representative nor a forecast-accuracy evaluation, and
+PDF extraction quality was not systematically assessed.
+
+An exploratory [keyword versus hybrid retrieval smoke test](../experiments/2026-12-10-retrieval-smoke.md)
+ran locally over the same five papers. Both found the designated paper for all
+five deliberately paper-specific queries in the top five; this is not a test
+of evidence recall or citation correctness. An evaluation design is recorded
+in [retrieval-evaluation-plan.md](../experiments/retrieval-evaluation-plan.md).
+The follow-up [labeled-passage comparison](../experiments/2026-12-10-retrieval-evaluation.md)
+found mixed rank changes and uncovered valid unmarked alternative passages;
+its small, incompletely labeled corpus cannot decide whether embeddings improve
+evidence quality or justify costs.
+
+A [PDF-to-Markdown pilot](../experiments/2026-12-10-pdf-markdown.md) found
+improved reading order on selected two-column pages but also misordered
+headings and a split numeric table cell. Page-level retrieval checks are too
+coarse to establish an evidence-retrieval improvement. Keep extraction and
+retrieval quality as separate variables in future evaluations.
+
+First-version conclusion: prototype a replaceable local layout-aware extractor
+with original PDF and provenance retained, using PyMuPDF 2.2 as a provisional
+candidate, not a validated production choice. Use keyword retrieval as the
+initial baseline and leave embeddings optional pending stronger evidence. The
+pilot does not justify a numeric quality or cost advantage. For broader
+extraction testing, [olmOCR-bench](https://github.com/allenai/olmocr/tree/main/olmocr/bench)
+provides machine-checkable reading-order, table and math tests; suitability and
+licensing for this project still need review. See decisions.md for the chosen
+prototype boundaries and remaining release checks.
+
 - What source-specific terms, account entitlements, and endpoint-level quotas
   apply to the intended deployment, and how do live integrations behave?
 - Which provider pricing and usage data can be obtained programmatically, and

@@ -2,9 +2,10 @@
 
 Updated 2026-12-10. The project is in the design stage; no assistant, framework,
 transport library, or retrieval code has been implemented. The current branch
-is `design-0.1`. At the start of this handoff it tracked
-`origin/design-0.1` at commit `1c5229c`; verify the repository state and remote
-before relying on that historical snapshot.
+is `design-0.1`. Before this session's handoff commit, the branch and its
+recorded upstream were at `516f7f6`; verify the current repository state and
+remote before relying on that historical snapshot. The scripts under
+`experiments/` are research prototypes, not application components.
 
 The operator wants to continue discussing the open research questions before
 choosing the assistant's first research task. The agreed direction and open
@@ -18,6 +19,42 @@ in [research.md](research.md). The top-level unit is a **research objective**.
   provider pricing and usage data, workload estimation, document extraction,
   browser-resembling transport and proxy behavior, and job persistence. Discuss
   priorities and tradeoffs with the operator rather than assume the first task.
+- The operator selected provider pricing and cost planning for discussion.
+  Preliminary provider findings and an unapproved accounting proposal are in
+  research.md. Resolve treatment of planning costs, unknown prices and shared
+  infrastructure with the operator; no pricing code or live account tests exist.
+- Bai et al.'s error bars describe coding-run variability, not transferable
+  prediction intervals or a defensible universal safety multiplier. The operator
+  selected a workload model with three scenarios, tracking projection accuracy
+  for potential future calibration, an adjustable pilot, and budget enforcement
+  independent of forecasts. Detailed estimator mechanics and pilot defaults in
+  research.md remain proposals and are not calibrated.
+- A five-paper, no-model-call PDF token baseline and its reproduction script
+  are in experiments/. It is a narrow convenience sample, not calibration of
+  complete research objectives. Follow up with a representative pre-registered
+  comparison and assess extraction quality; model trials need an approved
+  allowance and configured access.
+- The operator selected a first-version RAG workflow over a persistent local
+  paper/passage index with source provenance. Compare keyword-only against
+  hybrid keyword-plus-embedding retrieval on evidence recall, citation
+  correctness, time, and cost; model choice and whether embeddings are a default
+  remain open. Experiments in experiments/ are exploratory, not proof of
+  scientific evidence retrieval quality.
+- A follow-up ten-question labeled-passage comparison is documented in
+  experiments/2026-12-10-retrieval-evaluation.md. Its labels are incomplete,
+  and spot-checks found alternative evidence, so do not interpret exact-label
+  counts as evidence recall or choose an embedding default from that pilot.
+- PDF-to-Markdown pilot results are in experiments/2026-12-10-pdf-markdown.md:
+  selected columns improved but headings and a table cell were wrong; page-level
+  search hits are not evidence recall. PyMuPDF 2.2 is selected as a provisional
+  local prototype candidate behind a replaceable adapter, subject to quality
+  and AGPL/commercial licensing review before shipping. No application extractor
+  has been implemented. Use keyword retrieval as the prototype baseline and
+  evaluate hybrid on independently labeled evidence before making it a default.
+- Structured extraction means records for document elements and relationships
+  with source version and locations where available; Markdown is a readable
+  derived view. The exact schema, coordinate reliability and converter output
+  have not been selected or validated. Preserve the original PDF for checking.
 - Define cost-planning behavior for unknown or unreported usage, planning costs,
   attributable infrastructure charges, budget enforcement, and operator review.
 - Specify source selection defaults and approval behavior, source-specific
@@ -45,7 +82,13 @@ The `pyscihub` tests could not start because `pytest` was unavailable; the Rust
 candidate's tests were not run because `cargo` was unavailable and its tests make
 live requests. No dependencies were installed for those reviews.
 
-No memory service was available in this session; version-controlled project
-documents are the continuity record. Do not commit or push without explicit
-authorization, and follow the identity requirements in AGENTS.md when a commit
-is authorized.
+PDFs, converted Markdown, downloaded models and experimental Python dependencies
+were stored under `/tmp/sciencebot-*` and may disappear; experiment reports
+record versions, document hashes, methods and reproduction scripts. No paid
+model calls were made. No project dependency was added. Automated checks included
+the experiment runs, Python syntax checks and `git diff --check`; these are not
+an application test suite or independent accuracy validation.
+
+Version-controlled project documents are the continuity record. Do not commit
+or push without explicit authorization, and follow the identity requirements
+in AGENTS.md when a commit is authorized.

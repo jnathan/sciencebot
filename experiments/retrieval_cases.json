@@ -1,0 +1,12 @@
+[
+  {"id":"architecture", "question":"Which translation architecture dispenses with recurrent and convolutional layers?", "evidence":[["1706.03762",1,0]]},
+  {"id":"transformer_score", "question":"What English to German WMT 2014 BLEU did the Transformer report?", "evidence":[["1706.03762",1,1]]},
+  {"id":"parallel", "question":"Why is processing sequences in recurrent networks hard to parallelize during training?", "evidence":[["1706.03762",2,0]]},
+  {"id":"translation_bottleneck", "question":"Why might compressing a sentence into one vector hurt long sentence translation?", "evidence":[["1409.0473",1,2]]},
+  {"id":"alignment", "question":"How does joint alignment and translation select source information for each generated word?", "evidence":[["1409.0473",1,3]]},
+  {"id":"degradation", "question":"Does adding more layers always reduce training error in plain neural networks?", "evidence":[["1512.03385",1,2]]},
+  {"id":"shortcut", "question":"Do identity shortcut connections introduce additional parameters?", "evidence":[["1512.03385",2,2]]},
+  {"id":"fewshot", "question":"Did GPT-3 require weight updates to perform its few-shot tasks?", "evidence":[["2005.14165",1,1]]},
+  {"id":"bert_objective", "question":"Which BERT training objective masks tokens and predicts them from their context?", "evidence":[["1810.04805",1,3],["1810.04805",2,0]]},
+  {"id":"contrast", "question":"Compare the Transformer and GPT-3: does either require recurrence or task-specific weight updates?", "evidence":[["1706.03762",1,0],["2005.14165",1,1]]}
+]
