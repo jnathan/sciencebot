@@ -37,7 +37,9 @@ as proposals remain open to validation.
 
 ## Workflow and completion
 
-- Model the top-level research unit, jobs, and their workflow separately. Use
+- Call the top-level research unit a **research objective**; the operator
+  clarified that “research objection” was a mistake. Model objectives, jobs,
+  and their workflow separately. Use
   persistent job state and explicit completion criteria, including recorded
   dispositions for unsuccessful or skipped work. Report completed work and
   limitations separately from claims of exhaustive coverage.
@@ -63,8 +65,6 @@ as proposals remain open to validation.
 
 ## Open decisions
 
-- Confirm whether the top-level unit should be called “research objection” or
-  “research objective.” The former is the operator's current wording.
 - Determine the initial research task and the desired human approval points.
 - Determine whether the first cost model includes attributable storage and
   compute as well as API charges, and how it handles unreported usage.

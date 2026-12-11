@@ -15,6 +15,8 @@ No external pricing, API availability, or access terms have yet been verified.
 - Token and monetary budgets are important constraints. The assistant should
   use operator dialogue, environmental configuration, and current external
   information to estimate costs and help refine scope before execution.
+- The operator clarified that the top-level research unit is a research
+  objective.
 - Future operators may wish to route queries through a local proxy or VPN.
   Browser-resembling networking and reusable JA3/JA4-related transport
   profiles are requested; the actual observable fingerprints and privacy

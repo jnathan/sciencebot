@@ -11,10 +11,9 @@ later server or distributed deployments.
 
 ## Research lifecycle
 
-The top-level unit is provisionally called a **research objection**, following
-the operator's terminology; whether “research objective” was intended remains
-open. It contains an approved research question, plan, budget, jobs, outputs,
-and provenance. A workflow specifies job dependencies and completion criteria.
+The top-level unit is a **research objective**. It contains an approved research
+question, plan, budget, jobs, outputs, and provenance. A workflow specifies job
+dependencies and completion criteria.
 Jobs represent units such as searching a source, retrieving a paper, extracting
 text, or analyzing passages.
 
@@ -61,7 +60,7 @@ role. The coordinator manages workflow and budget.
 Jobs may be pending, running, succeeded, failed, skipped, cancelled, or waiting
 for operator input. The approved plan defines completion: for example, planned
 searches have finished, selected papers have been processed or given a recorded
-disposition, and synthesis and citation checks have finished. An objection can
+disposition, and synthesis and citation checks have finished. An objective can
 complete with documented limitations. Completion does not imply exhaustive
 coverage or correctness. Report stage counts and dispositions rather than rely
 on a single percentage when discovery can dynamically add work.
