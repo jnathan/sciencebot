@@ -27,6 +27,24 @@ as proposals remain open to validation.
   compare it with hybrid keyword and embedding retrieval; embedding model,
   index implementation, and inclusion as a default depend on evaluation.
 
+## Development agents
+
+On 2026-12-11 the operator configured the LLM agents that write and review
+Sciencebot's software. They are development tools, not part of the
+application. The application's network policy and the study's decision log do
+not govern them. Git history and code review record their work. The operator
+reviews generated code, and the agents review it adversarially.
+
+| Role | Model | Provider | Access | Effort |
+| --- | --- | --- | --- | --- |
+| Primary | Claude Opus 5.5 (`claude-opus-5-5`) | Anthropic | Claude Code | not recorded |
+| Independent | `ergo-1.0` | Amazon | Vercel AI Gateway (`vercel-ai-gateway/amazon/ergo-1.0:high`) | high |
+| Adjudicator | `kimi-k3.1-pro` | Moonshot AI | Vercel AI Gateway (`vercel-ai-gateway/moonshotai/kimi-k3.1-pro:high`) | high |
+
+Anthropic is a studied company, and Amazon is a major investor in Anthropic.
+The study report should disclose which agents built the software. The earlier
+configuration of `gpt-6.2-astra` through Codex was withdrawn on 2026-12-11.
+
 ## First research objective
 
 ### Hypothesis
@@ -407,9 +425,9 @@ work remaining yields a partial report with a saved checkpoint for resumption.
   Claude is made by Anthropic, one of the studied companies, so also record
   when a decision about a company's work was made with that company's model.
 - **Decision audit.** Code review checks the software, not the eligibility,
-  matching, venue, and artifact decisions the software records. An LLM from a
-  different provider than the primary coder independently re-codes a random
-  sample, every positive is checked, and search sensitivity is validated on
+  matching, venue, and artifact decisions the software records. The
+  [independent annotator](#annotators) re-codes a random sample and every
+  positive, and search sensitivity is validated on
   works known to be published. The audit must rest on an **append-only
   decision log** that the code writes as it runs, not on summaries written
   afterward. Each record holds:
@@ -462,51 +480,40 @@ work remaining yields a partial report with a saved checkpoint for resumption.
 
   Report the number of works found only through the archive.
 
-### Coders
+### Annotators
 
-The operator configured three coders on 2026-12-11. Each comes from a
-different provider.
+**Annotators** are the LLMs that Sciencebot calls at runtime to apply the
+[codebook](#study-codebook) to collected papers. They are distinct from the
+[development agents](#development-agents) that build the software. The
+protocol previously called annotators "coders"; that term is retired to avoid
+confusion with software development.
 
-| Role | Provider | Access | Model | Effort | Version string |
-| --- | --- | --- | --- | --- | --- |
-| Primary coder | Amazon | Vercel AI Gateway | `ergo-1.0` | high | `vercel-ai-gateway/amazon/ergo-1.0:high` |
-| Independent coder | OpenAI | Codex TUI, ChatGPT sign-in | `gpt-6.2-astra` | medium | `openai/codex-tui/chatgpt/gpt-6.2-astra:medium` |
-| Adjudicator | Moonshot AI | Vercel AI Gateway | `kimi-k3.1-pro` | high | `vercel-ai-gateway/moonshotai/kimi-k3.1-pro:high` |
-
-- The **primary coder** makes every eligibility, attribution, matching,
+- The **primary annotator** makes every eligibility, attribution, matching,
   venue, and artifact decision.
-- The **independent coder** re-codes a random sample, every positive, and
-  the codebook pilot, without seeing the primary coder's decisions.
-- The **adjudicator** resolves disagreements between the two. It receives
-  both decisions and rationales, and its ruling is logged like any other
-  decision. It must come from a provider outside the four studied companies.
-  A case it cannot settle under the codebook goes to the operator.
+- The **independent annotator** re-codes a random sample, every positive,
+  and the codebook pilot, without seeing the primary annotator's decisions.
+- The **adjudicating annotator** resolves disagreements between the two. It
+  receives both decisions and rationales, and its ruling is logged like any
+  other decision. A case it cannot settle under the codebook goes to the
+  operator.
 
-Record each coder's full configuration in the frozen codebook. Record the
+The three annotators must come from different providers. The adjudicating
+annotator's provider must be outside the four studied companies. Annotators
+are reached through provider APIs over the
+[shared transport](#network-privacy-and-performance), and their calls fall
+under the [budget and recovery rules](#budget-and-recovery-rules). Record
+each annotator's full configuration in the frozen codebook. Record the
 provider, access route (including any gateway), and version string in every
-decision-log record. Vercel AI Gateway calls fall under the
-[budget and recovery rules](#budget-and-recovery-rules).
-
-Disclose these conflicts:
-- OpenAI, a studied company, supplies the independent coder.
-- Amazon, which supplies the primary coder, is a major investor in Anthropic,
-  a studied company.
-- Sciencebot development used Claude, made by Anthropic.
-
-The adjudicator exists partly to mitigate these conflicts.
+decision-log record. Disclose any annotator supplied by, or financially tied
+to, a studied company. **The annotators have not been chosen.**
 
 ### Open study decisions
 
 Settle these before discovery starts. Commit the settled protocol so that its
 timestamp predates data collection.
 
-- **Independent-coder access.** The independent coder runs through Codex
-  with ChatGPT sign-in, not through a metered API. Before the pilot, confirm
-  four things: it can run unattended from code; the decision log can capture
-  the exact prompt, raw output, and model version; its usage can be
-  accounted for under the [budget rules](#budget-and-recovery-rules); and the
-  subscription terms permit this use. If any of these fails, use an API route
-  to the same model instead.
+- **Annotator selection.** Choose the three [annotators](#annotators) and
+  record their full configurations before the codebook pilot.
 - **Codebook freeze.** Write the [study codebook](#study-codebook), pilot it,
   and freeze it.
 
@@ -528,8 +535,8 @@ borderline cases:
 7. Ratings for each artifact type.
 
 Then pilot the codebook on a stratified set of about 30 candidates across the
-four companies and several cohorts. Have the coders listed under the decision
-audit apply it independently, recording every decision in the decision log.
+four companies and several cohorts. Have the primary and independent
+[annotators](#annotators) apply it independently, recording every decision in the decision log.
 Code computes percent agreement and Cohen's kappa for each decision variable.
 Revise the unclear rules and prompts, then repeat on a fresh sample until
 every variable meets the agreement threshold. The threshold is a configurable

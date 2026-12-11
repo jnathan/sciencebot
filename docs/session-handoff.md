@@ -30,13 +30,15 @@ checked without reproduction. Only the 2021 to 2024 cohorts count toward the
 verdict. The operator chose three central sources each for Google and Meta,
 to be deduplicated; GitHub is enumerated only for OpenAI and Anthropic.
 **Discovery is blocked on the
-[open study decisions](decisions.md#open-study-decisions)**: confirming
-that the independent coder's Codex and ChatGPT access can be automated, logged,
-and budgeted (the [coders](decisions.md#coders) are Amazon Ergo as primary,
-OpenAI gpt-6.2-astra as independent coder, and Moonshot Kimi as adjudicator), and a pilot and freeze of the
+[open study decisions](decisions.md#open-study-decisions)**: choosing the
+three runtime [annotators](decisions.md#annotators), and a pilot and freeze of the
 [codebook](decisions.md#study-codebook) (kappa threshold configurable, default
 0.8 or greater; OSF registration deferred). Internet Archive snapshots of the
-listings are checked as a disclosed best-effort step. The Google Research
+listings are checked as a disclosed best-effort step. "Coders" in earlier
+notes meant study annotators; the term is retired. The
+[development agents](decisions.md#development-agents) (Claude Opus 5.5,
+Ergo, Kimi) build and review the software and are separate from the
+annotators. The Google Research
 database omits DeepMind and part of Google Brain, so
 [archived legacy listings](research.md#google-pre-merger-coverage) are the
 main pre-merger Google source. Whether the 2021 DeepMind listing can be
