@@ -214,8 +214,10 @@ every source that listed each work. A check that day found the following; see
   entries for 2021 through 2026. Entries are dated by venue or publication
   year, not release date, so take each work's release date from its release
   record or earliest preprint. The database includes items marked "to appear"
-  and "under review". Whether it includes DeepMind and Google DeepMind papers
-  has not been checked.
+  and "under review". It **does not cover DeepMind**, and it covers Google
+  Brain only in part. A known-paper check on 2026-12-11 found none of eight
+  2021 to 2022 DeepMind papers and five of seven Google Brain papers; see
+  [research notes](research.md#google-pre-merger-coverage).
 - **Google DeepMind publications** is a curated listing of about 270 entries.
   It reaches back only to August 2023.
 - **Google AI research** is a showcase page that links to Google and DeepMind
@@ -425,6 +427,24 @@ work remaining yields a partial report with a saved checkpoint for resumption.
   the companies publicized through their own channels, not all research by
   their employees. Decided on 2026-12-11.
 - **Archived listings.** This is a best-effort check, adopted on 2026-12-11.
+  Because the Google Research database omits DeepMind and part of Google
+  Brain, archived listings are the main Google source for releases before the
+  merger, not only a check for removed items. Use these legacy listings,
+  whose Wayback Machine coverage was confirmed on 2026-12-11:
+  - DeepMind: `deepmind.com/research` (monthly snapshots February 2020 to
+    September 2023), `www.deepmind.com/research/publications` (April 2022
+    to September 2023, paginated with `?a9786241_page=N`), and
+    `deepmind.com/blog` (January 2020 to October 2023).
+  - Google Brain: `research.google/teams/brain/` (January 2020 to September
+    2023) and the Google AI Blog, `ai.googleblog.com` (January 2020 to August
+    2023).
+  - Facebook AI: `ai.facebook.com/research/publications/` (archived per-paper
+    pages), `ai.facebook.com/research/`, and `ai.facebook.com/blog/` (2020
+    to July 2023). The current Meta listing already reaches 2017, so these
+    serve mainly to find removed items.
+
+  Throttle archive requests and back off on failure. The archive refused
+  connections after about 25 requests made in quick succession.
   For each listing URL and each known legacy listing URL, use the Internet
   Archive's Wayback Machine index to fetch about one snapshot per quarter
   from 2021 through the cutoff. Extract the entries and compare them with the
@@ -447,10 +467,6 @@ work remaining yields a partial report with a saved checkpoint for resumption.
 Settle these before discovery starts. Commit the settled protocol so that its
 timestamp predates data collection.
 
-- **Google source depth.** Check whether the Google Research database covers
-  DeepMind and Google Brain before the August 2023 merger. If it does not,
-  rely on [archived listings](#study-integrity) for that period. Identify the
-  legacy listing URLs for DeepMind, Google Brain, and Facebook AI.
 - **Second coder.** Choose the provider and model for the independent
   re-coding. It must come from a different provider than the primary coder.
 - **Codebook freeze.** Write the [study codebook](#study-codebook), pilot it,

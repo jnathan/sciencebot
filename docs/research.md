@@ -661,6 +661,50 @@ whether the Google Research database includes DeepMind papers, how its year
 is assigned, or whether earlier DeepMind and Google Brain listings survive in
 archives.
 
+### Google pre-merger coverage
+
+On 2026-12-11, known papers were searched for in the Google Research
+publications database. The site's search parameter is `search`, not `q`
+(the `q` parameter was ignored); this was found in
+`/gr/static/js/googleresearch.js`. A nonsense control query returned 0
+results.
+
+- **DeepMind, 0 of 8 found:** *Training Compute-Optimal Large Language
+  Models*, *Highly accurate protein structure prediction with AlphaFold*,
+  *Competition-level code generation with AlphaCode*, *A Generalist Agent*,
+  *Scaling Language Models: Methods, Analysis & Insights from Training
+  Gopher*, *Improving language models by retrieving from trillions of
+  tokens*, *Flamingo*, and *Discovering faster matrix multiplication
+  algorithms with reinforcement learning*. Shorter queries ("AlphaFold",
+  "Gopher", "Flamingo") also returned 0. The query "DeepMind" matched only
+  one ophthalmology paper. *Gemini: A Family of Highly Capable Multimodal
+  Models*, from the merged Google DeepMind, was also absent.
+- **Google Brain, 5 of 7 found:** PaLM, FLAN ("ICLR (2022)"), *Emergent
+  Abilities of Large Language Models* ("TMLR (2022)"), LaMDA, and
+  Self-Consistency were present. The chain-of-thought prompting paper and
+  Imagen were absent, including under shorter queries.
+
+The Wayback Machine CDX index showed monthly HTTP 200 snapshots for these
+legacy listings: `deepmind.com/research` (39 months, 2020-02 to 2023-09),
+`www.deepmind.com/research/publications` (17 months, 2022-04 to 2023-09),
+`deepmind.com/blog` (44 months, 2020-01 to 2023-10),
+`research.google/teams/brain/` (45 months, 2020-01 to 2023-09),
+`ai.googleblog.com` (44 months, 2020-01 to 2023-08), `ai.facebook.com/research/`
+(36 months, 2020-03 to 2023-07), and `ai.facebook.com/blog/` (38 months,
+2020-02 to 2023-07). `ai.facebook.com/research/publications/` itself had no
+snapshots, but per-paper pages under that prefix are archived.
+`research.google/teams/brain/pubs/` had none.
+
+The October 2022 snapshot of `www.deepmind.com/research/publications` held
+per-paper links (`/publications/<slug>`), tag and venue filters, and Webflow
+pagination (`?a9786241_page=2`). The June 2021 `deepmind.com/research` and
+June 2022 Brain team snapshots showed no dated entries in their static HTML.
+Their entries may have been rendered by JavaScript, so their usefulness as
+listings is unverified. After about 25 requests in quick succession,
+`web.archive.org` refused connections, so archive extraction needs
+throttling and backoff. Not yet checked: how many listing pages were
+archived, and whether the 2021 DeepMind listing can be recovered.
+
 ### Other release and version examples
 
 - The July 22, 2025 Anthropic release of *Subliminal Learning* links to the
