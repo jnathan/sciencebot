@@ -7,9 +7,11 @@ supporting evidence.
 
 ## Project status
 
-Sciencebot is ready to begin application implementation in Python. The repository
-contains design documents and research prototypes. The application workflow,
-source adapters, and citation verification still await implementation.
+Sciencebot is in early implementation in Python. The repository contains design
+documents, research prototypes, and the first application component: a shared
+HTTP transport in `src/sciencebot/transport/`. It enforces the network privacy
+policy and passed local acceptance tests. The application workflow, source
+adapters, and citation verification still await implementation.
 
 The first study tests the operator's hypothesis. It holds that Anthropic,
 OpenAI, Meta, and Google produce AI-related papers, very few of them are

@@ -758,6 +758,46 @@ Sci-Hub adapter. Test redirects across origins, retries, and a required proxy
 or VPN becoming unavailable mid-request. Confirm that direct egress is blocked
 when a required route fails and that credentials stay within authorized origins.
 
+### Shared transport backend
+
+On 2026-12-11 the operator chose **curl_cffi** (Python bindings to
+curl-impersonate, MIT licence, pinned at 0.17.1 with libcurl 8.23) as the
+transport backend. It was chosen over httpx and the standard library because
+it provides:
+- proxy-side DNS through `socks5h://`;
+- an explicit override of environment proxies and `NO_PROXY`
+  (`trust_env=False` sets libcurl's `PROXY` and `NOPROXY` to empty);
+- HTTP/2;
+- browser TLS and HTTP/2 impersonation.
+
+**v1 supports proxies only.** Routing through a system VPN is deferred, and
+the policy can choose between direct connections (when explicitly allowed)
+and one HTTP or SOCKS proxy.
+
+The implementation is in `src/sciencebot/transport/`:
+- One route with no fallback. A direct route requires `allow_direct`.
+  Proxies that resolve DNS locally (`socks5://`, `socks4://`) are refused
+  unless explicitly allowed.
+- The transport follows redirects itself, never libcurl, and checks every
+  hop against the policy before sending: allowed schemes, no https-to-http
+  downgrade, no embedded credentials, no private or local destinations.
+  libcurl is also limited to http and https.
+- Credentials are bound to exact origins and attached per hop. Callers
+  cannot pass credential headers such as `Authorization` or `Cookie`
+  directly.
+- TLS certificate validation is always on.
+- Timeouts: a connect timeout; a read-inactivity timeout; and one overall
+  deadline across the whole redirect chain.
+- A response size limit enforced during transfer.
+- Per-origin pacing, a global concurrency bound, and a fail-closed preflight
+  check.
+- Sessions and cookies are isolated per source and profile.
+- Event records carry origins only, never paths, queries, headers, or
+  bodies.
+- The transport makes no retries; the workflow owns retries.
+- Profiles: `api` (no impersonation) and `chrome` (curl-impersonate
+  `chrome146`).
+
 ## Full-text retrieval limits
 
 Expose the retry limit, connection timeout, and overall retrieval deadline as

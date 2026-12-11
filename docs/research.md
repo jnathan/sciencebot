@@ -815,10 +815,53 @@ metadata, and retrieval paths, including the Sci-Hub adapter, through the same
 transport. Repeat with a cross-origin redirect, a proxy bypass environment
 setting, and a required proxy or VPN failure during a request and its retry.
 Verify that the direct path sees no traffic and that the redirected origin
-receives only credentials authorized for it. Backend choice and the deployment's
-VPN enforcement mechanism remain open. Authenticated services can still identify
+receives only credentials authorized for it. The backend is
+[curl_cffi](decisions.md#shared-transport-backend); VPN routing is deferred. Authenticated services can still identify
 the account. [Network privacy policy](decisions.md#network-privacy-and-performance) ·
 [Account identification with routed traffic](https://support.torproject.org/tor-browser/security/using-tb-safely/)
+
+### Transport acceptance tests
+
+On 2026-12-11, `tests/transport/` exercised the
+[transport](decisions.md#shared-transport-backend) against controlled local
+endpoints: origin servers, a recording SOCKS5 proxy, a recording HTTP proxy,
+and a self-signed HTTPS server. Names under the reserved `.test` domain
+cannot be resolved locally, so a request to one succeeds only if the proxy
+resolves it. All 39 tests passed. They verified that:
+- the SOCKS5 proxy received destination names (`socks5h`), not addresses,
+  and an HTTP proxy received names in its requests;
+- environment `HTTP(S)_PROXY`/`ALL_PROXY` settings are ignored, and
+  `NO_PROXY=*` does not bypass a configured proxy;
+- an unreachable proxy, and a proxy that drops the connection after its
+  handshake, fail with no direct connection and no retry;
+- redirects stay on the proxy route, and redirects to `ftp:`, `file:`, or a
+  private address are refused before anything is sent;
+- credentials bound to one origin are not sent to another origin after a
+  redirect, and callers cannot pass `Authorization` directly;
+- a self-signed certificate is rejected before any request is sent;
+- the redirect limit holds, and a 303 changes POST to GET;
+- the deadline spans the redirect chain, and inactivity is distinguished
+  from the deadline;
+- the size limit holds with and without `Content-Length`;
+- event records omit paths and query strings;
+- the `chrome` profile sends Chrome navigation headers and the `api` profile
+  does not.
+
+A live check that day fetched the Meta AI publications listing directly.
+The `api` profile received HTTP 200 with a 44 KB page that contained no
+listings. The `chrome` profile received the full 278 KB listing.
+
+**Not yet verified:**
+- routing through a remote proxy under the operator's control, including the
+  observed source IP;
+- JA3/JA4 fingerprints, checked against an operator-controlled endpoint;
+- HTTPS through an HTTP proxy (CONNECT) end to end;
+- streaming large downloads to disk;
+- the provisional 300-second deadline on slow links;
+- VPN routing, which is deferred.
+
+The experiment runners still use direct HTTPS and have not been moved to the
+transport.
 
 ## Remaining research questions
 

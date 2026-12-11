@@ -1,0 +1,18 @@
+[build-system]
+requires = ["setuptools>=69"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "sciencebot"
+version = "0.0.1"
+description = "Research assistant for scientific literature"
+requires-python = ">=3.12"
+dependencies = [
+    # Shared HTTP transport backend: libcurl with browser impersonation,
+    # proxy-side DNS (socks5h), and explicit environment-proxy override.
+    # MIT licence. See docs/decisions.md#shared-transport-backend.
+    "curl_cffi==0.17.1",
+]
+
+[tool.setuptools.packages.find]
+where = ["src"]

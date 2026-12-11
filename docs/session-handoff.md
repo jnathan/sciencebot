@@ -79,7 +79,12 @@ backend and deployment VPN enforcement still need to be selected.
 [Network privacy policy](decisions.md#network-privacy-and-performance) ·
 [Transport audit and acceptance cases](research.md#shared-transport-verification)
 
-Run the existing baseline from the repository root with
+The first application package is the shared transport in
+`src/sciencebot/transport/`. Set it up with `python3 -m venv .venv` and
+`.venv/bin/pip install -e .`, then run its tests with
+`.venv/bin/python -B -m unittest discover -s tests -t . -v`. The tests use only
+local endpoints. See [transport acceptance](research.md#transport-acceptance-tests).
+Run the experiment baseline from the repository root with
 `python3 -B -m unittest discover -s experiments -p 'test_*.py' -v`. It exercises
 the SQLite budget prototype and a simulated Gateway response. The Vercel
 experiment report records the single live request, observed token counts, and
@@ -158,10 +163,18 @@ read-only reconciliation. The local test baseline runs without credentials.
   have not been selected or validated. Preserve the original PDF for checking.
 - Specify source selection defaults and approval behavior, source-specific
   access policies, and how source and pricing information will be refreshed.
-- Implement the shared transport for every application HTTP request, including
-  search and the Sci-Hub library. Verify routes, DNS, redirects, credential
-  isolation, and fail-closed behavior with controlled endpoints before live
-  integrations. The standalone OpenAI and Vercel cost experiments use direct
+- The [shared transport](decisions.md#shared-transport-backend) passed local
+  acceptance tests for routes, proxy-side DNS, redirects, credential
+  isolation, TLS validation, and fail-closed behavior. Before live
+  integrations, several checks remain:
+  - verify a remote proxy that the operator controls, and the observed source
+    IP;
+  - validate JA3/JA4 fingerprints against an operator-controlled endpoint;
+  - test HTTPS through an HTTP proxy end to end;
+  - add streaming downloads to disk.
+
+  VPN routing is deferred. Use the transport for search, the Sci-Hub library,
+  and annotator API calls. The standalone OpenAI and Vercel cost experiments use direct
   HTTPS connections, so their results cover cost and recovery only. Test the
   provisional 300-second retrieval deadline on slow links.
   [Network privacy policy](decisions.md#network-privacy-and-performance) ·
