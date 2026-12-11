@@ -10,6 +10,9 @@ as proposals remain open to validation.
   retrieval, processing, and analysis are in scope.
 - Separate discovery from full-text retrieval and use replaceable source
   adapters. Preserve source provenance, evidence links, and limitations.
+- Make source selection configurable, with an assistant-guided mode that can
+  analyze the question and suggest sources. Approval behavior and defaults for
+  that mode remain to be specified.
 - Minimize token use by favoring deterministic operations where appropriate,
   using focused model calls, storing intermediate results outside model context,
   and reusing valid prior work. Cache reuse must account for dependencies such as
@@ -62,6 +65,22 @@ as proposals remain open to validation.
 - Bound concurrency and request rates; use backoff and retry limits. Isolate
   cookies or sessions as appropriate, minimize sensitive logs, and provide a
   network preflight. Proxy routing and transport choices may affect latency.
+
+## Sci-Hub library
+
+- Build a project-owned library rather than adopt any of the Sci-Hub projects
+  reviewed so far as a dependency. Reuse the framework's browser-resembling
+  transport library and support explicitly configured proxy routing, including
+  fail-closed operation when required.
+- Extract available paper metadata for downstream processing and retain
+  provenance and uncertainty. Provide structured, actionable errors to callers
+  rather than swallowing failures or treating all failures as a missing paper.
+- Support connection and read/inactivity timeouts and an overall deadline so
+  stalled operations can terminate. Apply bounded retries through the workflow.
+- Handle output paths and untrusted remote filenames carefully, prevent
+  accidental overwrites, validate downloaded artifacts, and avoid leaving
+  partial files as completed downloads. Exact APIs and implementation language
+  remain open.
 
 ## Open decisions
 

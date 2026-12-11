@@ -32,10 +32,16 @@ claims and supporting passages, including page references where available.
   with cost ranges, assumptions, exclusions, and a proposed spending cap.
 - **Discovery and identification:** use replaceable adapters for interfaces
   such as arXiv, Semantic Scholar, and PubMed/Entrez; normalize identifiers and
-  deduplicate results while preserving source records and uncertainty.
+  deduplicate results while preserving source records and uncertainty. Source
+  selection is configurable; an assistant-guided mode can analyze the question
+  and suggest sources for the operator to consider.
 - **Resolution and retrieval:** separate full-text resolution from discovery.
   Intended sources include Unpaywall, Sci-Hub, and other configured sources.
   Record retrieval outcomes and provenance, including unsuccessful attempts.
+  A project-owned Sci-Hub library will use the shared browser-resembling
+  transport, accept an explicit proxy policy, extract available paper metadata,
+  and return structured outcomes to the workflow. It should not initiate
+  network requests before its transport and routing policy are configured.
 - **Document processing and analysis:** extract text and, where supported,
   figures, tables, and references. Preserve context and expose extraction
   uncertainty. Store documents and intermediate results outside model context;
@@ -48,6 +54,32 @@ claims and supporting passages, including page references where available.
 - **Outbound networking:** route source adapters through a shared transport
   interface, with configurable direct or proxy routing, timeouts, rate limits,
   and reusable transport profiles. The interface should allow later backends.
+
+## Sci-Hub library boundary
+
+The library accepts a paper identifier, configured source and transport policy,
+and a caller-selected output location. It returns available metadata, source
+and document provenance, and a local artifact on success, or a structured error
+with enough context for the caller to decide whether to retry, stop, or request
+operator input. Metadata extracted from source pages is untrusted and must be
+reconciled against discovery records; absent fields and uncertain matches remain
+explicit. Never assume a returned document is the requested paper solely from
+the retrieval URL.
+
+Use the shared transport for all requests, redirects, and downloads, with
+configurable connection and read/inactivity timeouts and an overall deadline.
+When a proxy is required, failures must not trigger a direct fallback. Validate
+identifiers and network destinations, including redirects, under the configured
+policy. Automatic mirror discovery is not required; any future discovery must
+respect the same transport and trust policy.
+
+Treat remote filenames and metadata as untrusted. Confine output to the
+caller-selected directory, avoid path traversal and unsafe overwrites, and
+write downloads to a temporary file before validating and atomically publishing
+the result where supported. Bound download size, verify that the response is a
+plausible PDF, and clean up incomplete files. PDF validation alone does not
+establish identity or safety. Preserve existing artifacts unless the caller
+explicitly chooses a replacement policy.
 
 Routine API calls, deduplication where rules are reliable, downloads, and
 extraction should use deterministic software where practical. Model-assisted
