@@ -1064,6 +1064,341 @@ and unrestricted URL retrieval remain.
    for the REFUSED_STREAM conclusion.
 5. The rewritten `ScriptedServer` and its traces.
 
+## Revision after fourth review
+
+Added 2026-12-12 in reply to the
+[fourth review](transport-audit-fourth-review.md) of commit `2c5b204`.
+Earlier sections are kept as reviewed. New corrections are **fixed,
+pending independent re-review**, and nothing is marked resolved because
+its documentation was narrowed. Line numbers refer to the uncommitted
+working tree on top of `2c5b204`.
+
+**Terms used below:**
+- *workflow retry*: an explicit new call by Sciencebot.
+- *application-followed redirect*: the transport following a redirect
+  itself, in `_run_chain`.
+- *libcurl internal retry*: libcurl resending on its own, which the caller
+  cannot see.
+- *repeated transmission*: the body reaching a server more than once, by
+  any of the above.
+- *duplicate processing*: the server acting on it more than once.
+
+The transport can only influence repeated transmission. Duplicate
+processing depends on the server.
+
+**Method.** Each finding was reproduced before any change. 27 of the 37 new
+tests failed for the intended reasons before the fixes. The other 10 pass on
+both old and new code: GOAWAY characterization, fixture behaviour, backend
+pins, and checks of retained behaviour. All 10 code and fixture fixes were
+mutation-tested and caught. One fixture check initially missed its
+mutation and was strengthened; see item 4.
+
+**Results:**
+- Before: 126 tests pass at `2c5b204`.
+- After: **143 pass** (82.7 s), and `git diff --check` is clean.
+- Repetition: the 62 TLS, retransmission, timing and concurrency tests were
+  repeated 10 times, sequentially with no overlap, with no failures.
+- Leak check: running the full suite in one process left no threads and no
+  test sockets. The only remaining socket was the harness's standard input.
+
+Only loopback fixtures, temporary self-signed certificates and synthetic
+bytes were used, and no dependency was added.
+
+### 1. Repeated POSTs despite single_attempt: accepted
+
+**Reproduction.** Confirmed for both profiles, for 307 and 308, directly
+and through a local forwarding proxy. With `single_attempt=True` the POST
+reached the origin twice, once per hop, and the caller got 200. This was an
+application-followed redirect, not a libcurl retry. The earlier contract
+was per hop, and the auditor is right that it did not match what a caller
+would assume.
+
+**Contract decision.** `single_attempt` now means one transmission of the
+request's method and body for the **whole call**. I considered three
+options:
+- **Per hop (the previous contract).** Rejected: it lets a server cause a
+  second submission, which defeats the purpose.
+- **A separate redirect-policy parameter.** Rejected for now. It would add a
+  second option whose only safe value for consequential calls is the one
+  `single_attempt` now implies. It can be split out if a provider needs
+  connection safety but legitimately redirects a submission.
+- **One flag covering both levels.** Adopted. It is the smallest change and
+  matches the flag's purpose.
+
+**Change** (client.py:58, 509–518; docstring of `request()`).
+- A redirect hop "replays" if it keeps a body or uses a method other than
+  GET or HEAD (`REPLAY_FREE_METHODS`).
+- Replaying hops were already refused across origins. Under
+  `single_attempt` they are now refused on any origin, as `PolicyViolation`
+  with `sent=True`. A `blocked_redirect` event is emitted.
+- These redirects are still followed, because the follow-up is a new
+  retrieval, not a resubmission:
+  - 303 (HEAD stays HEAD);
+  - 301 and 302 after a POST (turned into GET);
+  - redirects of a GET or HEAD.
+- The default without `single_attempt` is **unchanged**. Same-origin 307
+  and 308 still resend the body, and this is now documented as an
+  application-followed redirect. I did not change the default, because that
+  would silently break POST endpoints that use 307/308 for path
+  normalization. Consequential calls should set `single_attempt`.
+
+**Statuses and methods covered by tests:**
+- POST with 307 and 308: refused.
+- PUT with 301, 302, 307 and 308: refused, since the method is kept.
+- POST with 301, 302 and 303: followed as GET.
+- GET with every code, through a chain A → B → A: followed.
+- HEAD with 307: followed.
+- POST → 303 → GET → 307 → GET: followed, with one POST.
+
+Cross-origin protections and credential isolation are unchanged.
+
+**Tests:**
+- `test_single_attempt_refuses_body_preserving_redirect`: both profiles,
+  both codes, direct and proxied. Each asserts exactly one POST, and one
+  proxy connection on the proxied route.
+- `test_single_attempt_refuses_method_preserving_redirect_without_body`.
+- `test_single_attempt_follows_body_dropping_redirects`.
+- `test_single_attempt_follows_retrieval_redirect_chains`.
+- `test_single_attempt_post_chain_stops_at_first_replay`.
+- `test_default_still_follows_same_origin_body_preserving_redirect`: the
+  documented default.
+
+### 2. HTTP/2 GOAWAY retransmission: accepted, characterized
+
+**Reproduction.** The fixture can now send GOAWAY (NO_ERROR) and close.
+Results, for both profiles:
+
+```
+GOAWAY last-stream-id < stream   two transmissions of the body on (conn 0,
+                                 stream 1) and (conn 1, stream 1); caller
+                                 gets one 200
+GOAWAY last-stream-id = stream   one transmission; error with sent=True
+REFUSED_STREAM (both modes)      two transmissions; caller gets one 200
+single_attempt + GOAWAY below    one transmission over HTTP/1.1; sent=True
+single_attempt + REFUSED close   one transmission over HTTP/1.1; sent=True
+```
+
+**Protocol.** RFC 9113 §6.8: streams with identifiers above the last-stream-id
+in a GOAWAY "were not processed" and can be retried. Streams at or below it
+might have been processed. §8.7 says the same of REFUSED_STREAM. libcurl's
+behaviour matches. The fixture records what was *received*. The protocol
+says the refused or later streams were *not processed*, so this is repeated
+transmission, not duplicate processing at a conforming server.
+
+**Change.** No transport change was needed: `single_attempt` already forces
+HTTP/1.1, where GOAWAY does not exist. The documentation now lists three
+libcurl paths (client.py:83 comment, `errors.py`, `decisions.md`).
+
+**Tests:**
+- `test_http2_goaway_below_stream_is_retransmitted`.
+- `test_http2_goaway_covering_stream_is_not_retransmitted`.
+- `test_single_attempt_transmits_once_against_goaway_server`.
+- The REFUSED_STREAM characterization now asserts (connection, stream,
+  protocol, body) tuples.
+
+These pin the behaviour of curl_cffi 0.17.1 with libcurl 8.23.0 only;
+`test_backend_is_the_validated_version` fails on an upgrade.
+
+**HTTP 417.** The auditor found that curl_cffi blanks the `Expect` header
+(`requests/utils.py:750–751`), so a 417 reaches the caller with one
+transmission. That is recorded here and in `errors.py`'s scope, but not
+re-tested locally.
+
+**Not verified:**
+- HTTP/3: not enabled by the transport, and not tested.
+- TLS early data (0-RTT).
+- Upstream retries by intermediaries.
+- An h2-only server refusing HTTP/1.1: the auditor observed that no ALPN
+  protocol was selected. Under `single_attempt` such a server may simply
+  fail.
+
+### 3. Invalid preflight predicates: accepted
+
+**Reproduction.** An async predicate passed preflight without running, and
+Python warned that the coroutine was never awaited. A synchronous function
+returning 1, `"yes"`, `[1]` or an awaitable also passed.
+
+**Change** (client.py:134, 150, 263, 286).
+- `_require_sync_predicate` raises `TypeError` **before dispatch** for:
+  - a non-callable;
+  - an async function, or a partial of one;
+  - an async generator function;
+  - an object whose `__call__` is async.
+- After a 200, the result must be exactly a `bool`. Any other result,
+  including a coroutine, an awaitable, None, an int, a str, a container, an
+  object, or an object whose `__bool__` raises, raises `RouteUnavailable`
+  with `sent=True`. The message names only the result type. `__bool__` is
+  never called.
+- A returned coroutine is closed without running (`_discard_awaitable`), so
+  its body does not run and Python does not warn.
+- The behaviour for raising predicates is kept: `sent=True`, cause chained,
+  and `KeyboardInterrupt` propagates. No async machinery was added.
+
+**Tests:**
+- `test_preflight_rejects_async_predicates_before_dispatch`: asserts nothing
+  was sent.
+- `test_preflight_requires_a_boolean_result`: ten result kinds, checking
+  that the async body did not run and that no "never awaited" warning
+  appeared.
+- `test_preflight_accepts_true_and_rejects_false`.
+
+### 4. Fixture robustness: accepted
+
+**`H2Server`** (servers.py:475):
+- Sockets are wrapped with `do_handshake_on_connect=False` and registered
+  before the handshake (line 542), so `close()` can shut down a pending
+  handshake.
+- `close()` joins the handlers, and counts the accept thread as well
+  (line 652).
+- It reports `leaked_threads` and `open_connections`.
+- The HTTP/1.1 branch keeps the completeness flag and closes on a short
+  body.
+- Trailing HEADERS no longer reset a stream's body (line 611).
+- An unknown action raises an error.
+- Records carry the protocol.
+
+**`ScriptedServer`:** counts its accept thread as well, and reports
+`open_connections`.
+
+**Tests:**
+- `test_h2_fixture_shuts_down_during_tls_handshake`: `close()` takes under
+  1.5 s, with no leaks.
+- `test_h2_fixture_reports_truncated_http1_body`.
+- `test_h2_fixture_keeps_body_across_trailers`: covers padded DATA and
+  trailers.
+
+The handshake test at first passed with the fix removed. `close()` gave up
+joining the stuck accept thread after 2 s, inside the old 3 s limit, and
+the accept thread was not counted. Counting it, and tightening the limit to
+1.5 s, made the mutation fail (2.0 s).
+
+**Fixture limits** (stated in its docstring): no HPACK decoding, flow
+control or CONTINUATION reassembly, and no method validation. Arrival order
+across simultaneous connections is recording order. Chunked uploads are
+out of scope.
+
+### 5. Delivery evidence and backend assumptions: accepted, no code change
+
+The auditor showed that a constructed response with `request` set and a
+default `request_size` of 0 would qualify as evidence of "unsent". That
+object exists only if someone fabricates it: the transport receives
+exceptions only from curl_cffi's own error path, which reads `REQUEST_SIZE`
+with getinfo before setting `request` (`session.py:448`, `1017–1023`). That
+is outside the threat model, so I added no further checks.
+
+Instead, two **backend tripwire tests** detect when the assumption may no
+longer hold:
+- `test_backend_error_path_populates_delivery_evidence`: a real refused
+  connection must give code 7, a non-None `request`, and an integer
+  `request_size` of 0.
+- `test_backend_is_the_validated_version`: pins curl_cffi 0.17.1 and libcurl
+  8.23.0-IMPERSONATE. Its comment lists what to revalidate on upgrade:
+  - the error path populating `request` and `REQUEST_SIZE`;
+  - the per-thread handle and `FRESH_CONNECT` not being reset;
+  - `HTTP_VERSION` being set before impersonation;
+  - the `Expect` header being blanked;
+  - libcurl's retry paths.
+
+These are unchanged:
+- the strict integer zero;
+- the conservative code list (code 1 and code 28 count as sent);
+- `sent` across redirect hops;
+- the distinction between the destination request and proxy negotiation;
+- guarded handle setup.
+
+### 6. Operator decisions and duplicate-processing protection
+
+**Correction to my third revision.** It said `single_attempt` costs "one
+extra connection setup per call". That is wrong, as the auditor noted: POST
+already uses a fresh connection. The incremental effects are:
+- HTTP/1.1 instead of HTTP/2;
+- an ALPN change, which is observable;
+- possible refusal by an h2-only service;
+- refusal of same-origin 307/308 redirects.
+
+**Prevention vs detection.** Provider idempotency (a stable key honoured by
+the provider) can *prevent* duplicate processing. Reconciliation (matching
+usage and charges to attempts) only *detects* it afterwards. `single_attempt`
+removes the transport-level paths for repeated transmission. It does not
+resolve an ambiguous outcome, `sent=True` with no response.
+
+**How the transport fits the budget rules** (`decisions.md`, "Budget and
+recovery rules"). Those already require:
+- a durable attempt ID and a reservation before billable work;
+- holding the reservation while the charge is unknown;
+- recovery by request ID;
+- replay only under a provider's no-duplicate guarantee;
+- replacements that need their own attempt and authorization.
+
+The transport adds:
+- `sent` as input to the "may it have run" decision;
+- `single_attempt` to keep each attempt to one transmission;
+- a refused redirect replay (`PolicyViolation`, `sent=True`), which should
+  be treated like any ambiguous outcome: pause and reconcile, do not
+  resubmit.
+
+**Decisions** (each needs operator authorization before it is applied to
+real integrations, because they set policy for billed calls):
+
+A. **Which calls use `single_attempt`.**
+   - Options: none; every consequential or billed call; or every
+     non-idempotent request.
+   - Verified: one transmission per call against the local REFUSED_STREAM,
+     GOAWAY, keep-alive and 307/308 fixtures.
+   - Uncertain: whether each provider works over HTTP/1.1 and needs no
+     307/308 on submission.
+   - Recommendation: **every billed or state-changing call**, with a
+     compatibility check per provider before rollout. Cost is spent once per
+     call, and a duplicate cannot be undone.
+
+B. **Chrome-profile submissions.**
+   - Options: `single_attempt` always; never; or decided per operation.
+   - Verified: HTTP/1.1 was negotiated with the impersonation target. The
+     ALPN change is observable. The full fingerprint was not measured.
+   - Recommendation: **per operation**. Use `chrome` for retrieval, where
+     the default is fine. Today's study plan has no consequential
+     Chrome-profile submissions. If one appears, prefer `single_attempt` and
+     accept the ALPN difference, unless the site rejects HTTP/1.1; then
+     require verified duplicate protection before allowing it.
+
+C. **Idempotency, reconciliation, or both.**
+   - Recommendation: **both, where available**. Use provider idempotency
+     with a key derived from the durable attempt ID and stable across
+     restarts, plus reconciliation for every billed attempt. Where a
+     provider offers no idempotency, reconciliation is the only control. An
+     ambiguous outcome must then pause the step (keeping the reservation),
+     not resubmit.
+   - No provider's idempotency support was evaluated, and none is assumed.
+   - Implementing this means provider adapters, which are deferred until
+     you decide.
+
+### 7. Previously confirmed findings: preserved
+
+The full suite passes unchanged for:
+- cross-origin and header protections;
+- credential entity-header removal;
+- event-sink isolation, including warnings-as-errors;
+- limiter expiry and eviction;
+- rejection of case-duplicate headers;
+- `Response.late`;
+- CA isolation, the policy guard, size limits and `repr` redaction.
+
+Audit findings H2 (credential authorization, not the HTTP/2 protocol) and H3
+(resolved-address filtering) remain open. The holds on live authenticated
+integrations and unrestricted URL retrieval remain.
+
+### For independent re-review
+
+1. The whole-call `single_attempt` contract and the replay rule, including
+   whether following a 303 after a POST is acceptable for consequential
+   calls.
+2. `_require_sync_predicate`: anything it misses, such as decorated async
+   callables.
+3. `H2Server`'s GOAWAY handling, and whether "below" (`stream - 2`, or 0) is
+   a faithful test of RFC 9113 §6.8.
+4. The backend tripwire tests, as the guard on curl_cffi internals.
+5. Whether the residual-risk row now states the open risks accurately.
+
 ## References
 
 Project documents:
@@ -1091,7 +1426,9 @@ libcurl documentation:
 - [curl-prereq] CURLOPT_PREREQFUNCTION. <https://curl.se/libcurl/c/CURLOPT_PREREQFUNCTION.html>
 - [curl-resolve] CURLOPT_RESOLVE. <https://curl.se/libcurl/c/CURLOPT_RESOLVE.html>
 - [curl-opensocket] CURLOPT_OPENSOCKETFUNCTION. <https://curl.se/libcurl/c/CURLOPT_OPENSOCKETFUNCTION.html>
-- [RFC9113] HTTP/2, §8.7 (request reliability; REFUSED_STREAM).
+- [RFC9113] HTTP/2, §6.8 (GOAWAY and last-stream-id), §8.7 (request
+  reliability; REFUSED_STREAM).
+  <https://www.rfc-editor.org/rfc/rfc9113.html#section-6.8> ·
   <https://www.rfc-editor.org/rfc/rfc9113.html#section-8.7>
 
 Vulnerability precedents:

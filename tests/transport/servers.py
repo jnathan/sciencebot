@@ -380,6 +380,7 @@ class ScriptedServer:
         self.requests: list[dict] = []
         self.connections = 0
         self.leaked_threads = 0
+        self.open_connections = 0
         self._respond = respond
         self._lock = threading.Lock()
         self._conns: list[socket.socket] = []
@@ -442,8 +443,9 @@ class ScriptedServer:
             except OSError:
                 pass
         for thread in threads:
-            thread.join(2)
-        self.leaked_threads = sum(thread.is_alive() for thread in threads)
+            thread.join(5)
+        self.leaked_threads = sum(thread.is_alive() for thread in [self._thread, *threads])
+        self.open_connections = sum(conn.fileno() != -1 for conn in conns)
 
 
 def loopback_tls_context(directory: str, alpn: list[str] | None = None):
@@ -471,37 +473,55 @@ def loopback_tls_context(directory: str, alpn: list[str] | None = None):
 
 
 class H2Server:
-    """A minimal HTTP/2 server over TLS, enough to observe retransmission.
+    """A minimal HTTP/2 server over TLS, for observing retransmission.
 
-    It is not a general HTTP/2 implementation: it does not decode HPACK,
-    enforce flow control or handle CONTINUATION. It records each completed
-    stream as {"conn", "stream", "body"} and asks `action(stream_record,
-    completed_so_far)` what to do: "ok" (200 with body "ok"), "refuse"
-    (RST_STREAM REFUSED_STREAM, RFC 9113 §8.7, connection kept), or
-    "refuse-close" (the same, then close the connection).
+    Deliberately narrow, not a general HTTP/2 implementation. It does not
+    decode HPACK, validate methods, enforce flow control or reassemble
+    CONTINUATION frames. Supported: the client preface, SETTINGS and PING
+    acknowledgement, request bodies in DATA frames (with padding), trailing
+    HEADERS (they end the stream without resetting the body), and END_STREAM
+    on HEADERS or DATA.
 
-    If ALPN selects http/1.1, the connection is served as HTTP/1.1 instead:
-    each request is recorded with "stream": None and answered by the same
-    action ("ok" -> 200; anything else -> close without replying).
+    Each completed request is recorded as {"conn", "stream", "protocol",
+    "body", "complete"}. `action(record, records_so_far)` decides the reply:
+      "ok"            200 with body "ok"
+      "refuse"        RST_STREAM REFUSED_STREAM (RFC 9113 §8.7), stay open
+      "refuse-close"  the same, then close the connection
+      "goaway-below"  GOAWAY NO_ERROR with last-stream-id below this stream
+                      (RFC 9113 §6.8: not processed), then close
+      "goaway-equal"  GOAWAY NO_ERROR with last-stream-id equal to this
+                      stream (may have been processed), then close
+    `records_so_far` includes the current record.
+
+    If ALPN selects http/1.1, the connection is served as HTTP/1.1 with
+    "stream": None: "ok" -> 200, anything else (or an incomplete body) ->
+    close without replying.
+
+    close() shuts down every accepted socket, including those still in the
+    TLS handshake, joins every handler thread, and reports leaked_threads and
+    open_connections.
     """
 
     PREFACE = b"PRI * HTTP/2.0\r\n\r\nSM\r\n\r\n"
     REFUSED_STREAM = 7
+    NO_ERROR = 0
 
     def __init__(self, context, action) -> None:
         self.streams: list[dict] = []
         self.protocols: list[str | None] = []
+        self.leaked_threads = 0
+        self.open_connections = 0
         self._context = context
         self._action = action
         self._lock = threading.Lock()
         self._sock = socket.socket()
         self._sock.bind(("127.0.0.1", 0))
         self._sock.listen()
-        self._sock.settimeout(0.2)
+        self._sock.settimeout(0.1)
         self.port = self._sock.getsockname()[1]
         self._stop = threading.Event()
         self._threads: list[threading.Thread] = []
-        self._conns: list[socket.socket] = []
+        self._conns: list = []
         self._accept = threading.Thread(target=self._serve, daemon=True)
         self._accept.start()
 
@@ -515,28 +535,35 @@ class H2Server:
                 raw, _ = self._sock.accept()
             except (socket.timeout, OSError):
                 continue
-            thread = threading.Thread(target=self._run, args=(raw, index), daemon=True)
-            self._threads.append(thread)
+            raw.settimeout(5)
+            # Wrap without handshaking so the socket is registered (and can be
+            # shut down by close()) before the handshake starts.
+            try:
+                conn = self._context.wrap_socket(raw, server_side=True, do_handshake_on_connect=False)
+            except (OSError, ValueError):
+                raw.close()
+                continue
+            with self._lock:
+                self._conns.append(conn)
+                thread = threading.Thread(target=self._run, args=(conn, index), daemon=True)
+                self._threads.append(thread)
             thread.start()
             index += 1
 
-    def _record(self, conn: int, stream: int | None, body: bytes) -> tuple[dict, list[dict]]:
+    def _record(self, conn: int, stream: int | None, protocol: str, body: bytes,
+                complete: bool = True) -> tuple[dict, list[dict]]:
         with self._lock:
-            record = {"conn": conn, "stream": stream, "body": body}
+            record = {"conn": conn, "stream": stream, "protocol": protocol,
+                      "body": body, "complete": complete}
             self.streams.append(record)
             return record, list(self.streams)
 
-    def _run(self, raw: socket.socket, index: int) -> None:
-        raw.settimeout(5)
+    def _run(self, conn, index: int) -> None:
         try:
-            conn = self._context.wrap_socket(raw, server_side=True)
-        except (OSError, ValueError):
-            raw.close()
-            return
-        self._conns.append(conn)
-        protocol = conn.selected_alpn_protocol()
-        self.protocols.append(protocol)
-        try:
+            conn.do_handshake()
+            protocol = conn.selected_alpn_protocol()
+            with self._lock:
+                self.protocols.append(protocol)
             if protocol == "h2":
                 self._serve_h2(conn, index)
             else:
@@ -552,8 +579,8 @@ class H2Server:
             request = reader.next()
             if request is None:
                 return
-            record, done = self._record(index, None, request["body"])
-            if self._action(record, done) != "ok":
+            record, done = self._record(index, None, "http/1.1", request["body"], request["complete"])
+            if not request["complete"] or self._action(record, done) != "ok":
                 return
             conn.sendall(b"HTTP/1.1 200 OK\r\nContent-Length: 2\r\n\r\nok")
 
@@ -561,11 +588,14 @@ class H2Server:
     def _frame(kind: int, flags: int, stream: int, payload: bytes = b"") -> bytes:
         return struct.pack("!I", len(payload))[1:] + bytes([kind, flags]) + struct.pack("!I", stream) + payload
 
+    def _goaway(self, last_stream: int) -> bytes:
+        return self._frame(7, 0, 0, struct.pack("!II", last_stream, self.NO_ERROR))
+
     def _serve_h2(self, conn, index: int) -> None:
         if _recv_exact(conn, len(self.PREFACE)) != self.PREFACE:
             return
         conn.sendall(self._frame(4, 0, 0))  # our (empty) SETTINGS
-        bodies: dict[int, bytearray] = {}
+        bodies: dict[int, bytearray] = {}  # open streams
         while True:
             header = _recv_exact(conn, 9)
             length = int.from_bytes(header[:3], "big")
@@ -576,38 +606,51 @@ class H2Server:
                 conn.sendall(self._frame(4, 0x1, 0))
             elif kind == 6 and not flags & 0x1:  # PING -> ACK
                 conn.sendall(self._frame(6, 0x1, 0, payload))
-            elif kind == 7:  # GOAWAY
+            elif kind == 7:  # GOAWAY from the client
                 return
-            elif kind == 1:  # HEADERS opens a stream
+            elif kind == 1 and stream not in bodies:  # HEADERS opens a stream
                 bodies[stream] = bytearray()
+            # HEADERS on an open stream are trailers: keep the body.
             elif kind == 0 and stream in bodies:  # DATA
                 pad = payload[0] if flags & 0x8 else 0
                 data = payload[1 : len(payload) - pad] if flags & 0x8 else payload
                 bodies[stream].extend(data)
             if kind in (0, 1) and flags & 0x1 and stream in bodies:  # END_STREAM
-                record, done = self._record(index, stream, bytes(bodies.pop(stream)))
+                record, done = self._record(index, stream, "h2", bytes(bodies.pop(stream)))
                 action = self._action(record, done)
                 if action == "ok":
                     conn.sendall(
                         self._frame(1, 0x4, stream, b"\x88")  # :status 200 (HPACK static 8)
                         + self._frame(0, 0x1, stream, b"ok")
                     )
-                else:
+                elif action in ("refuse", "refuse-close"):
                     conn.sendall(self._frame(3, 0, stream, struct.pack("!I", self.REFUSED_STREAM)))
                     if action == "refuse-close":
                         return
+                elif action == "goaway-below":
+                    conn.sendall(self._goaway(max(0, stream - 2)))
+                    return
+                elif action == "goaway-equal":
+                    conn.sendall(self._goaway(stream))
+                    return
+                else:
+                    raise ValueError(f"unknown action {action!r}")
 
     def close(self) -> None:
         self._stop.set()
         self._accept.join(2)
         self._sock.close()
-        for conn in list(self._conns):
+        with self._lock:
+            conns, threads = list(self._conns), list(self._threads)
+        for conn in conns:
             try:
                 conn.shutdown(socket.SHUT_RDWR)
             except OSError:
                 pass
-        for thread in self._threads:
-            thread.join(2)
+        for thread in threads:
+            thread.join(5)
+        self.leaked_threads = sum(thread.is_alive() for thread in [self._accept, *threads])
+        self.open_connections = sum(conn.fileno() != -1 for conn in conns)
 
 
 def unused_port() -> int:

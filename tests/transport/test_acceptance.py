@@ -6,8 +6,11 @@ proxy fails, redirect checks, credential scoping, deadlines and size limits.
 See docs/research.md#shared-transport-verification.
 """
 
+import functools
+import gc
 import os
 import shutil
+import socket
 import ssl
 import subprocess
 import tempfile
@@ -38,6 +41,7 @@ from sciencebot.transport import (
     TransportPolicy,
     TransportProfile,
     UpstreamError,
+    origin_of,
 )
 
 from .servers import (
@@ -599,6 +603,7 @@ class SecondReviewTests(unittest.TestCase):
         """Close the fixture, check its threads ended, return the request trace."""
         server.close()
         assert server.leaked_threads == 0, "fixture handler threads outlived close()"
+        assert server.open_connections == 0, "fixture connections left open"
         return [(r["conn"], r["method"], r["path"], r["body"], r["complete"]) for r in server.requests]
 
     # --- Finding 1: sent=False requires positive evidence ------------------
@@ -804,9 +809,14 @@ class ThirdReviewTests(unittest.TestCase):
                         server.url("/order"), content=b"abcd"
                     )
                     server.close()
+                    self.assertEqual((server.leaked_threads, server.open_connections), (0, 0))
                     self.assertEqual(response.status, 200)
                     self.assertEqual(server.protocols, ["h2", "h2"])
-                    self.assertEqual([s["body"] for s in server.streams], [b"abcd", b"abcd"])
+                    self.assertEqual(
+                        [(s["conn"], s["stream"], s["protocol"], s["body"]) for s in server.streams],
+                        [(0, 1, "h2", b"abcd"), (1, 1, "h2", b"abcd")],
+                        "the same stream body, transmitted on two connections",
+                    )
 
     def test_single_attempt_transmits_once_despite_refused_stream(self):
         for profile in (API, CHROME):
@@ -958,6 +968,337 @@ class ThirdReviewTests(unittest.TestCase):
                     self.a.url(f"/redirect?code=303&to={encoded(target)}"), content=b"x"
                 )
         self.assertTrue(caught.exception.sent, "the POST reached the first hop")
+
+
+class FourthReviewTests(unittest.TestCase):
+    """Regressions for docs/transport-audit-fourth-review.md."""
+
+    def setUp(self):
+        self.a = OriginServer("a")
+        self.b = OriginServer("b")
+        self.addCleanup(self.a.close)
+        self.addCleanup(self.b.close)
+        self.events = []
+
+    def transport(self, **policy):
+        settings = dict(
+            route=Route.direct(), allow_direct=True, allowed_schemes=HTTP,
+            allow_private_destinations=True,
+        )
+        settings.update(policy)
+        t = Transport(TransportPolicy(**settings), rate_limiter=fast_limiter(),
+                      on_event=self.events.append)
+        self.addCleanup(t.close)
+        return t
+
+    def proxied(self):
+        """A transport whose route is a local HTTP forwarding proxy that maps
+        origin-a.test and origin-b.test to the loopback origins."""
+        proxy = HttpProxy({"origin-a.test": "127.0.0.1", "origin-b.test": "127.0.0.1"})
+        self.addCleanup(proxy.close)
+        t = Transport(TransportPolicy(route=Route.proxy(proxy.url), allowed_schemes=HTTP),
+                      rate_limiter=fast_limiter())
+        self.addCleanup(t.close)
+        return t, proxy
+
+    def h2_server(self, action):
+        if shutil.which("openssl") is None:
+            self.skipTest("openssl not available")
+        directory = tempfile.mkdtemp()
+        self.addCleanup(shutil.rmtree, directory)
+        context, cert = loopback_tls_context(directory, ["h2", "http/1.1"])
+        server = H2Server(context, action)
+        self.addCleanup(server.close)
+        return server, cert, context
+
+    @staticmethod
+    def methods(server):
+        return [r["method"] for r in server.requests]
+
+    # --- Finding 1: application-level redirect replay ------------------
+
+    def test_single_attempt_refuses_body_preserving_redirect(self):
+        # The auditor's case: same-origin 307/308 after a POST. Previously the
+        # body was sent once per hop. Under single_attempt the chain must
+        # stop after the one transmission.
+        for profile in (API, CHROME):
+            for code in (307, 308):
+                with self.subTest(profile=profile.name, code=code, route="direct"):
+                    self.a.requests.clear()
+                    target = self.a.url("/ok")
+                    with self.assertRaises(PolicyViolation) as caught:
+                        self.transport().session("src", profile).post(
+                            self.a.url(f"/redirect?code={code}&to={encoded(target)}"),
+                            content=b"order", single_attempt=True,
+                        )
+                    self.assertTrue(caught.exception.sent)
+                    self.assertEqual(self.methods(self.a), ["POST"])
+                with self.subTest(profile=profile.name, code=code, route="proxy"):
+                    self.a.requests.clear()
+                    t, proxy = self.proxied()
+                    target = self.a.url("/ok", host="origin-a.test")
+                    with self.assertRaises(PolicyViolation) as caught:
+                        t.session("src", profile).post(
+                            self.a.url(f"/redirect?code={code}&to={encoded(target)}",
+                                       host="origin-a.test"),
+                            content=b"order", single_attempt=True,
+                        )
+                    self.assertTrue(caught.exception.sent)
+                    self.assertEqual(self.methods(self.a), ["POST"])
+                    self.assertEqual(len(proxy.connections), 1)
+
+    def test_default_still_follows_same_origin_body_preserving_redirect(self):
+        # Documented default, kept for compatibility: an application-followed
+        # redirect, not a libcurl retry. The body is transmitted twice.
+        target = self.a.url("/ok")
+        response = self.transport().session("src").post(
+            self.a.url(f"/redirect?code=307&to={encoded(target)}"), content=b"order"
+        )
+        self.assertEqual(response.text(), "ok:a")
+        self.assertEqual([r["body"] for r in self.a.requests], [b"order", b"order"])
+
+    def test_single_attempt_refuses_method_preserving_redirect_without_body(self):
+        target = self.a.url("/ok")
+        for method, code in (("PUT", 307), ("PUT", 308), ("PUT", 301), ("PUT", 302)):
+            with self.subTest(method=method, code=code):
+                self.a.requests.clear()
+                with self.assertRaises(PolicyViolation):
+                    self.transport().session("src").request(
+                        method, self.a.url(f"/redirect?code={code}&to={encoded(target)}"),
+                        single_attempt=True,
+                    )
+                self.assertEqual(self.methods(self.a), [method])
+
+    def test_single_attempt_follows_body_dropping_redirects(self):
+        # 303 (and 301/302 for POST) end the submission: the follow-up is a
+        # GET for the result, so it is a new request, not a replay.
+        for code in (301, 302, 303):
+            with self.subTest(code=code):
+                self.a.requests.clear()
+                target = self.a.url("/ok")
+                response = self.transport().session("src").post(
+                    self.a.url(f"/redirect?code={code}&to={encoded(target)}"),
+                    content=b"order", single_attempt=True,
+                )
+                self.assertEqual(response.text(), "ok:a")
+                self.assertEqual(
+                    [(r["method"], r["body"]) for r in self.a.requests],
+                    [("POST", b"order"), ("GET", b"")],
+                )
+
+    def test_single_attempt_follows_retrieval_redirect_chains(self):
+        # GET a -> b -> a with every code, and HEAD with 307: retrieval
+        # redirects keep working.
+        for code in (301, 302, 303, 307, 308):
+            with self.subTest(code=code):
+                self.a.requests.clear()
+                self.b.requests.clear()
+                back = self.a.url("/ok")
+                via_b = self.b.url(f"/redirect?code={code}&to={encoded(back)}")
+                response = self.transport().session("src").get(
+                    self.a.url(f"/redirect?code={code}&to={encoded(via_b)}"), single_attempt=True
+                )
+                self.assertEqual(response.text(), "ok:a")
+                self.assertEqual(response.redirect_origins, [origin_of(via_b), origin_of(back)])
+        target = self.a.url("/ok")
+        self.transport().session("src").request(
+            "HEAD", self.a.url(f"/redirect?code=307&to={encoded(target)}"), single_attempt=True
+        )
+
+    def test_single_attempt_post_chain_stops_at_first_replay(self):
+        # POST -> 303 -> GET -> 307 -> GET is allowed; the POST is sent once.
+        final = self.a.url("/ok")
+        middle = self.a.url(f"/redirect?code=307&to={encoded(final)}")
+        response = self.transport().session("src").post(
+            self.a.url(f"/redirect?code=303&to={encoded(middle)}"),
+            content=b"order", single_attempt=True,
+        )
+        self.assertEqual(response.text(), "ok:a")
+        self.assertEqual(self.methods(self.a), ["POST", "GET", "GET"])
+
+    # --- Finding 2: HTTP/2 GOAWAY ----------------------------------------
+
+    def goaway_trace(self, profile, mode, single_attempt=False):
+        server, cert, _ = self.h2_server(lambda record, done: mode if len(done) == 1 else "ok")
+        session = self.transport(ca_bundle=cert).session("src", profile)
+        outcome = None
+        try:
+            outcome = session.post(server.url("/order"), content=b"abcd",
+                                   single_attempt=single_attempt).status
+        except TransportError as exc:
+            outcome = (type(exc).__name__, exc.sent)
+        server.close()
+        self.assertEqual((server.leaked_threads, server.open_connections), (0, 0))
+        trace = [(s["conn"], s["stream"], s["protocol"], s["body"]) for s in server.streams]
+        return outcome, trace
+
+    def test_http2_goaway_below_stream_is_retransmitted(self):
+        # RFC 9113 §6.8: streams above last-stream-id were not processed and
+        # may be retried. libcurl does so; the caller sees one 200.
+        for profile in (API, CHROME):
+            with self.subTest(profile=profile.name):
+                outcome, trace = self.goaway_trace(profile, "goaway-below")
+                self.assertEqual(outcome, 200)
+                self.assertEqual(trace, [(0, 1, "h2", b"abcd"), (1, 1, "h2", b"abcd")])
+
+    def test_http2_goaway_covering_stream_is_not_retransmitted(self):
+        # last-stream-id == the stream: it may have been processed, so it is
+        # not retried; the caller gets an error that reports sent=True.
+        for profile in (API, CHROME):
+            with self.subTest(profile=profile.name):
+                outcome, trace = self.goaway_trace(profile, "goaway-equal")
+                self.assertEqual(outcome[1], True)
+                self.assertEqual(trace, [(0, 1, "h2", b"abcd")])
+
+    def test_single_attempt_transmits_once_against_goaway_server(self):
+        for profile in (API, CHROME):
+            for mode in ("goaway-below", "refuse-close"):
+                with self.subTest(profile=profile.name, mode=mode):
+                    outcome, trace = self.goaway_trace(profile, mode, single_attempt=True)
+                    self.assertEqual(outcome[1], True)
+                    self.assertEqual(trace, [(0, None, "http/1.1", b"abcd")])
+
+    # --- Finding 3: preflight predicate validation ------------------------
+
+    def test_preflight_rejects_async_predicates_before_dispatch(self):
+        async def async_check(response):
+            return True
+
+        class AsyncCallable:
+            async def __call__(self, response):
+                return True
+
+        for expect in (async_check, AsyncCallable(), functools.partial(async_check), None, "yes"):
+            with self.subTest(expect=type(expect).__name__):
+                with self.assertRaises(TypeError):
+                    self.transport().preflight(self.a.url("/ok"), expect=expect)
+        self.assertEqual(self.a.requests, [], "rejected before dispatch")
+
+    def test_preflight_requires_a_boolean_result(self):
+        executed = []
+
+        async def body():
+            executed.append(True)
+            return True
+
+        class Awaitable:
+            def __await__(self):
+                yield
+                return True
+
+        class BoolRaises:
+            def __bool__(self):
+                raise ValueError("bool raised")
+
+        results = {
+            "coroutine": lambda: body(),
+            "awaitable": Awaitable,
+            "None": lambda: None,
+            "int 1": lambda: 1,
+            "int 0": lambda: 0,
+            "str": lambda: "yes",
+            "list": lambda: [1],
+            "empty list": lambda: [],
+            "object": object,
+            "bool raises": BoolRaises,
+        }
+        t = self.transport()
+        with warnings.catch_warnings(record=True) as caught:
+            warnings.simplefilter("always")
+            for name, make in results.items():
+                with self.subTest(result=name):
+                    with self.assertRaises(RouteUnavailable) as error:
+                        t.preflight(self.a.url("/ok"), expect=lambda response, make=make: make())
+                    self.assertTrue(error.exception.sent)
+                    self.assertIn("not bool", str(error.exception))
+            gc.collect()
+        self.assertEqual(executed, [], "an async predicate body must not run")
+        self.assertFalse(
+            [w for w in caught if "never awaited" in str(w.message)], "coroutine left unawaited"
+        )
+
+    def test_preflight_accepts_true_and_rejects_false(self):
+        t = self.transport()
+        self.assertEqual(t.preflight(self.a.url("/ok"), expect=lambda r: True).status, 200)
+        with self.assertRaises(RouteUnavailable) as caught:
+            t.preflight(self.a.url("/ok"), expect=lambda r: False)
+        self.assertTrue(caught.exception.sent)
+
+    # --- Finding 4: fixture robustness ------------------------------------
+
+    def test_h2_fixture_shuts_down_during_tls_handshake(self):
+        server, _, _ = self.h2_server(lambda record, done: "ok")
+        idle = socket.create_connection(("127.0.0.1", server.port))
+        self.addCleanup(idle.close)
+        time.sleep(0.2)  # accepted, handshake pending
+        started = time.monotonic()
+        server.close()
+        self.assertLess(time.monotonic() - started, 1.5, "close() waited on a handshake")
+        self.assertEqual((server.leaked_threads, server.open_connections), (0, 0))
+
+    def tls_client(self, server, alpn):
+        context = ssl.create_default_context(cafile=self._cert)
+        context.set_alpn_protocols([alpn])
+        raw = socket.create_connection(("127.0.0.1", server.port), timeout=5)
+        conn = context.wrap_socket(raw, server_hostname="127.0.0.1")
+        self.addCleanup(conn.close)
+        return conn
+
+    def test_h2_fixture_reports_truncated_http1_body(self):
+        server, self._cert, _ = self.h2_server(lambda record, done: "ok")
+        conn = self.tls_client(server, "http/1.1")
+        conn.sendall(b"POST / HTTP/1.1\r\nHost: x\r\nContent-Length: 10\r\n\r\nabcd")
+        conn.shutdown(socket.SHUT_WR)
+        conn.recv(1)
+        server.close()
+        self.assertEqual(
+            [(s["protocol"], s["body"], s["complete"]) for s in server.streams],
+            [("http/1.1", b"abcd", False)],
+        )
+
+    def test_h2_fixture_keeps_body_across_trailers(self):
+        server, self._cert, _ = self.h2_server(lambda record, done: "ok")
+        conn = self.tls_client(server, "h2")
+        frame = H2Server._frame
+        conn.sendall(
+            H2Server.PREFACE
+            + frame(4, 0, 0)
+            + frame(1, 0x4, 1, b"\x83")            # HEADERS, END_HEADERS (block not decoded)
+            + frame(0, 0, 1, b"ab")                # DATA
+            + frame(0, 0x8, 1, b"\x02cd\x00\x00")  # padded DATA
+            + frame(1, 0x5, 1, b"\x40")            # trailing HEADERS, END_STREAM
+        )
+        time.sleep(0.3)
+        server.close()
+        self.assertEqual([(s["stream"], s["body"]) for s in server.streams], [(1, b"abcd")])
+
+    # --- Finding 5: backend assumptions behind _proven_unsent -------------
+
+    def test_backend_is_the_validated_version(self):
+        # Tripwire: these internals were validated only for this pinned
+        # backend. On upgrade, revalidate before changing the expected values:
+        # the error path populating response.request and REQUEST_SIZE
+        # (_proven_unsent), the per-thread handle and FRESH_CONNECT handling
+        # (_prepare_handle), HTTP_VERSION set before impersonation, the Expect
+        # header being blanked, and libcurl's retry paths.
+        import curl_cffi
+        from curl_cffi import Curl
+
+        self.assertEqual(curl_cffi.__version__, "0.17.1")
+        self.assertTrue(Curl().version().startswith(b"libcurl/8.23.0-IMPERSONATE"))
+
+    def test_backend_error_path_populates_delivery_evidence(self):
+        from curl_cffi import requests as curl_requests
+
+        session = curl_requests.Session(trust_env=False)
+        self.addCleanup(session.close)
+        with self.assertRaises(CurlError) as caught:
+            session.post(f"http://127.0.0.1:{unused_port()}/", data=b"x", timeout=5)
+        response = caught.exception.response
+        self.assertEqual(caught.exception.code, 7)
+        self.assertIsNotNone(response.request)
+        self.assertIs(type(response.request_size), int)
+        self.assertEqual(response.request_size, 0)
 
 
 class ProxyRouteTests(unittest.TestCase):

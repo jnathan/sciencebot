@@ -169,61 +169,81 @@ assumptions.
 
 ## Remediation status
 
-Updated 2026-12-12 after four rounds of fixes on `design-0.1`. Each round
+Updated 2026-12-12 after five rounds of fixes on `design-0.1`. Each round
 is described in the [audit response](transport-audit-response.md):
 - round two answers the [response review](transport-audit-response-review.md)
   ([revision](transport-audit-response.md#revision-after-review));
 - round three answers the [re-review](transport-audit-revision-review.md)
   ([second revision](transport-audit-response.md#revision-after-second-review));
 - round four answers the [third review](transport-audit-third-review.md)
-  ([third revision](transport-audit-response.md#revision-after-third-review)).
+  ([third revision](transport-audit-response.md#revision-after-third-review));
+  it is committed as `2c5b204`;
+- round five answers the [fourth review](transport-audit-fourth-review.md)
+  ([fourth revision](transport-audit-response.md#revision-after-fourth-review));
+  it is uncommitted.
 
 Every fix has regression tests in `tests/transport/`, run before and after
-the fix from round three onward. Fixes from rounds two to four were
-mutation-tested. Timing-sensitive tests were repeated 10 times without
-failure. All 126 tests pass.
+the fix from round three onward, and mutation-tested from round two onward.
+In round five the TLS, retransmission and timing tests were repeated 10
+times sequentially without failure. The full suite leaves no threads or test
+sockets behind. All 143 tests pass.
 
-"Confirmed" means the third review verified it. "Fixed" means implemented
-and tested locally, **pending independent re-review**.
+Statuses:
+- **confirmed:** verified by the fourth review;
+- **fixed:** implemented in round five and tested locally, pending
+  independent re-review;
+- **risk:** accepted residual risk;
+- **open:** not addressed.
 
 ```
 Finding   Status     Notes
-H1        confirmed  Replay refusal, public-header forwarding, and body
-                     headers removed after merging all layers. Stored
-                     credentials on redirected hops are H2.
+H1        confirmed  Cross-origin replay refusal, forwarding rules,
+                     entity filtering. Same-origin 307/308 replay is
+                     the documented default (see Redirect).
 H2        open       Credentials keyed by origin only. Preflight and
                      redirected hops can attach a stored credential.
 H3        open       High. Needs a filtering proxy. Direct-route control
                      deferred; candidate is OPENSOCKETFUNCTION (untested).
-M1        fixed      Round 4. The HTTP/1.1 keep-alive fix is confirmed.
-                     HTTP/2 REFUSED_STREAM retransmission is
-                     reproduced, RFC-conformant and kept by default;
-                     opt-in single_attempt (fresh connection + HTTP/1.1)
-                     removes it. No exactly-once claim. `sent` is
-                     redefined for the destination request, with a
-                     strict, measured REQUEST_SIZE. Handle setup is
-                     guarded. Sink failures cannot change outcomes,
-                     even with warnings as errors.
-Retrans.  risk       Duplicate processing by a server that ignores
-                     REFUSED_STREAM, and unexercised paths (GOAWAY,
-                     HTTP/3, 417). Needs provider idempotency or
-                     reconciliation for consequential submissions.
+M1        confirmed  Keep-alive fix, sink isolation, guarded setup and
+                     the destination-request meaning of `sent`.
+Redirect  fixed      Round 5: single_attempt covers the whole call. A
+                     redirect that would resend the method or body is
+                     refused on any origin; 303, POST 301/302 -> GET
+                     and retrieval redirects are still followed. The
+                     default is unchanged.
+Retrans.  risk       Accepted, documented. Default HTTP/2 resends the
+                     body after REFUSED_STREAM or GOAWAY below the
+                     stream (RFC 9113: not processed); single_attempt
+                     removes both. Still open: servers that ignore
+                     those codes, HTTP/3 and 0-RTT (untested), upstream
+                     retries by intermediaries, ambiguous outcomes
+                     (sent=True with no response), and h2-only services
+                     refusing HTTP/1.1. 417: curl_cffi blanks Expect,
+                     so a single transmission (observed by the
+                     auditor). Duplicate *processing* needs provider
+                     idempotency (prevention) and reconciliation
+                     (detection); operator decisions A-C are pending.
 M2        confirmed  Per-hop decoded limit; chain bound
                      (max_redirects + 1) x limit.
-M3        confirmed  Listed repr fields. Chained backend exception text
-                     not audited.
+M3        confirmed  Listed repr fields. Exception chains not audited.
 Ports     confirmed  Malformed URLs, port 0 and bracketed proxy hosts.
 Profiles  confirmed  Case-duplicate header names refused.
-Preflight fixed      Round 4: a raising predicate reports RouteUnavailable
-                     with sent=True, chained to the original.
+Preflight fixed      Round 5: async or non-callable predicates rejected
+                     before dispatch; any non-bool result fails closed
+                     with sent=True; coroutines closed without running.
+Evidence  confirmed  _proven_unsent on the pinned error path. Round 5
+                     adds backend tripwire tests; fabricated responses
+                     are outside the threat model.
 CA env    confirmed  Compiled OpenSSL CA file or certifi. Compiled
                      CAPATH and TLS early data not verified.
 Policy    confirmed  Transport.policy and ca_bundle read-only.
 Limiter   confirmed  Post-wait expiry and safe idle eviction. Permit held
-                     during pacing and untimed registry sweeps are
-                     deferred trade-offs; no hard cardinality bound.
-Fixture   fixed      Round 4: ScriptedServer decides replies per request,
-                     records full traces and joins its threads.
+                     during pacing and untimed registry sweeps remain
+                     deferred trade-offs.
+Fixture   fixed      Round 5: H2Server shuts down pending handshakes,
+                     joins all threads (accept included), keeps
+                     HTTP/1.1 completeness and trailers, and supports
+                     GOAWAY. ScriptedServer counts its accept thread.
 ```
 
 Not done from the handoff: a per-chain total byte budget, operation-scoped

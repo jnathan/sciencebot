@@ -191,7 +191,22 @@ read-only reconciliation. The local test baseline runs without credentials.
   an opt-in `single_attempt` (fresh connection + HTTP/1.1) and a minimal
   HTTP/2 test fixture. **Operator decisions are needed** on which calls use
   `single_attempt`, and whether to rely on reconciliation or provider
-  idempotency, before billed or consequential submissions are enabled. H2
+  idempotency, before billed or consequential submissions are enabled.
+  That round was committed as `2c5b204`. The
+  [fourth review](transport-audit-fourth-review.md) confirmed most of it.
+  It found that `single_attempt` still allowed same-origin 307/308
+  redirects to resend a POST, that HTTP/2 GOAWAY also triggers a libcurl
+  resend, and that an async or non-bool preflight predicate could pass
+  without running. The uncommitted
+  [fourth revision](transport-audit-response.md#revision-after-fourth-review)
+  (143 tests pass, pending re-review) fixes these:
+  - `single_attempt` now covers the whole call, redirects included;
+  - preflight requires a synchronous bool predicate;
+  - GOAWAY is characterized and documented;
+  - the fixtures are hardened, and backend tripwire tests were added.
+
+  **Operator decisions A to C** (in `decisions.md`, "Shared transport
+  backend") are pending before billed or consequential submissions. H2
   and H3 remain open, and the holds stay. Next after re-review:
   source-bound credentials (H2).
 - The [shared transport](decisions.md#shared-transport-backend) passed local

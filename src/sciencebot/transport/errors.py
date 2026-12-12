@@ -2,17 +2,26 @@
 
 Callers can distinguish policy decisions from route and upstream failures.
 
-Retransmission. The transport itself never retries; the workflow owns
-retries. libcurl, however, re-sends a request on its own in two observed
-cases and cannot be configured not to:
-- a reused keep-alive connection dies before any response arrives. Only GET,
-  HEAD and OPTIONS reuse connections, so only they can be re-sent this way;
-- an HTTP/2 server refuses the stream (REFUSED_STREAM). RFC 9113 §8.7 says
-  the server did not process it, but the body is transmitted again. This
-  applies to every method, POST included, and the caller sees one result.
-`request(..., single_attempt=True)` removes both cases (fresh connection,
-HTTP/1.1). Nothing here provides exactly-once processing. Preventing
-duplicate effects needs provider idempotency or reconciliation.
+Repeated transmission. A request body can reach a server more than once in
+four distinct ways. Only the first is a retry by the workflow:
+- Workflow retry: an explicit new call. The transport never retries.
+- Application-followed redirect: the transport follows a 307/308 (or a
+  301/302 for methods other than POST) with the same method and body, once
+  per hop. This is refused across origins, and on any origin when
+  `single_attempt=True`.
+- libcurl internal retry: libcurl resends on its own, cannot be configured
+  not to, and the caller sees one result. Observed with the pinned backend:
+  (a) a reused keep-alive connection dies before any response arrives (only
+  GET, HEAD and OPTIONS reuse connections); (b) HTTP/2 REFUSED_STREAM; and
+  (c) HTTP/2 GOAWAY whose last-stream-id is below the stream. For (b) and (c)
+  RFC 9113 (§8.7 and §6.8) says the server did not process the request. A
+  GOAWAY covering the stream is not retried.
+- Intermediaries: a proxy or gateway may retry upstream; not controllable.
+`single_attempt=True` removes the redirect replay and libcurl's (a) to (c) by
+using a fresh HTTP/1.1 connection per hop. Repeated transmission is not
+duplicate processing, and nothing here provides exactly-once processing:
+preventing duplicate effects needs provider idempotency, and detecting them
+needs reconciliation.
 
 `sent`. Every error carries `sent`. It concerns the destination
 application request: the HTTP request for the URL being fetched, on any hop
