@@ -7,6 +7,7 @@ succeeds only if a proxy resolves it. That makes proxy-side DNS observable.
 
 from __future__ import annotations
 
+import gzip
 import select
 import socket
 import socketserver
@@ -39,14 +40,19 @@ class _OriginHandler(BaseHTTPRequestHandler):
             self.send_header(name, value)
         self.send_header("Content-Length", str(len(body)))
         self.end_headers()
-        self.wfile.write(body)
+        if self.command != "HEAD":
+            self.wfile.write(body)
 
     def do_POST(self):
         length = int(self.headers.get("Content-Length") or 0)
         self._handle(self.rfile.read(length))
 
+    do_PUT = do_POST
+
     def do_GET(self):
         self._handle(b"")
+
+    do_HEAD = do_GET
 
     def _handle(self, body: bytes) -> None:
         self._record(body)
@@ -57,7 +63,11 @@ class _OriginHandler(BaseHTTPRequestHandler):
             self._reply(200, f"ok:{self.server.name}".encode())
         elif path == "/redirect":
             time.sleep(float(query.get("sleep", 0)))
-            self._reply(int(query.get("code", 302)), headers={"Location": query["to"]})
+            pad = b"r" * int(query.get("pad", 0))  # a redirect with a body
+            self._reply(int(query.get("code", 302)), pad, headers={"Location": query["to"]})
+        elif path == "/gzip":
+            # Small on the wire, n bytes once decoded.
+            self._reply(200, gzip.compress(b"x" * int(query["n"])), headers={"Content-Encoding": "gzip"})
         elif path == "/loop":
             self._reply(302, headers={"Location": "/loop"})
         elif path == "/slow":
@@ -236,11 +246,13 @@ class HttpProxy:
     """Minimal HTTP forward proxy supporting absolute-URI requests and CONNECT.
 
     Records the target host as the client sent it (a name, never resolved by
-    the client). `names` maps hostnames to IPs.
+    the client). `names` maps hostnames to IPs. mode="close-after-connect":
+    answer CONNECT with 200, then close before relaying anything.
     """
 
-    def __init__(self, names: dict[str, str] | None = None) -> None:
+    def __init__(self, names: dict[str, str] | None = None, mode: str = "relay") -> None:
         self.names = names or {}
+        self.mode = mode
         self.connections: list[dict] = []
         proxy = self
 
@@ -272,6 +284,10 @@ class HttpProxy:
             if method == "CONNECT":
                 host, port = target.rsplit(":", 1)
                 self.connections.append({"method": method, "host": host, "port": int(port)})
+                if self.mode == "close-after-connect":
+                    client.sendall(b"HTTP/1.1 200 Connection established\r\n\r\n")
+                    client.close()
+                    return
                 upstream = socket.create_connection((self.names.get(host, host), int(port)), timeout=5)
                 client.sendall(b"HTTP/1.1 200 Connection established\r\n\r\n")
                 if rest:
@@ -297,6 +313,301 @@ class HttpProxy:
     def close(self) -> None:
         self.server.shutdown()
         self.server.server_close()
+
+
+class _RequestReader:
+    """Reads sequential HTTP/1.1 requests (Content-Length bodies) from one
+    connection. Bytes past a request stay buffered for the next one."""
+
+    def __init__(self, conn: socket.socket) -> None:
+        self._conn = conn
+        self._buffer = b""
+
+    def _fill(self) -> bool:
+        chunk = self._conn.recv(65536)
+        self._buffer += chunk
+        return bool(chunk)
+
+    def next(self) -> dict | None:
+        """The next request as {"method", "path", "body", "complete"}.
+
+        None if the connection ends before a full header block. "complete"
+        is False when the connection ended before Content-Length bytes.
+        """
+        while b"\r\n\r\n" not in self._buffer:
+            if not self._fill():
+                return None
+        head, self._buffer = self._buffer.split(b"\r\n\r\n", 1)
+        lines = head.split(b"\r\n")
+        method, path = lines[0].decode("latin-1").split(" ")[:2]
+        length = 0
+        for line in lines[1:]:
+            name, _, value = line.partition(b":")
+            if name.strip().lower() == b"content-length":
+                length = int(value)
+        while len(self._buffer) < length and self._fill():
+            pass
+        body, self._buffer = self._buffer[:length], self._buffer[length:]
+        return {"method": method, "path": path, "body": body, "complete": len(body) == length}
+
+
+def _read_http_request(conn: socket.socket) -> tuple[bytes, bytes] | None:
+    """Read one request as (request line, body); None on EOF."""
+    request = _RequestReader(conn).next()
+    if request is None:
+        return None
+    return f"{request['method']} {request['path']}".encode(), request["body"]
+
+
+class ScriptedServer:
+    """A raw HTTP/1.1 server whose replies are decided per request.
+
+    `respond(request, earlier)` is called for every request read, whichever
+    connection it arrives on. It returns bytes to send, or None to close that
+    connection without replying. `request` is a dict with "conn" (accept
+    order), "seq" (arrival order), "method", "path", "body" and "complete";
+    `earlier` lists the requests recorded before it. A request whose body
+    ended early is recorded and its connection closed.
+
+    `connections` counts accepted connections, so a test can detect
+    unexpected ones. close() stops accepting, shuts every connection down
+    and joins every handler thread; read the records after close().
+    """
+
+    OK = b"HTTP/1.1 200 OK\r\nContent-Length: 2\r\n\r\nok"
+
+    def __init__(self, respond) -> None:
+        self.requests: list[dict] = []
+        self.connections = 0
+        self.leaked_threads = 0
+        self._respond = respond
+        self._lock = threading.Lock()
+        self._conns: list[socket.socket] = []
+        self._threads: list[threading.Thread] = []
+        self._sock = socket.socket()
+        self._sock.bind(("127.0.0.1", 0))
+        self._sock.listen()
+        self._sock.settimeout(0.1)
+        self.port = self._sock.getsockname()[1]
+        self._stop = threading.Event()
+        self._thread = threading.Thread(target=self._serve, daemon=True)
+        self._thread.start()
+
+    def url(self, path: str) -> str:
+        return f"http://127.0.0.1:{self.port}{path}"
+
+    def _serve(self) -> None:
+        while not self._stop.is_set():
+            try:
+                conn, _ = self._sock.accept()
+            except (socket.timeout, OSError):
+                continue
+            with self._lock:
+                index = self.connections
+                self.connections += 1
+                self._conns.append(conn)
+                thread = threading.Thread(target=self._run, args=(conn, index), daemon=True)
+                self._threads.append(thread)
+            thread.start()
+
+    def _run(self, conn: socket.socket, index: int) -> None:
+        conn.settimeout(5)
+        reader = _RequestReader(conn)
+        with conn:
+            try:
+                while True:
+                    request = reader.next()
+                    if request is None:
+                        return
+                    with self._lock:
+                        request.update(conn=index, seq=len(self.requests))
+                        earlier = list(self.requests)
+                        self.requests.append(request)
+                    reply = self._respond(request, earlier) if request["complete"] else None
+                    if reply is None:
+                        return
+                    conn.sendall(reply)
+            except OSError:
+                return
+
+    def close(self) -> None:
+        self._stop.set()
+        self._thread.join(2)
+        self._sock.close()
+        with self._lock:
+            conns, threads = list(self._conns), list(self._threads)
+        for conn in conns:
+            try:
+                conn.shutdown(socket.SHUT_RDWR)
+            except OSError:
+                pass
+        for thread in threads:
+            thread.join(2)
+        self.leaked_threads = sum(thread.is_alive() for thread in threads)
+
+
+def loopback_tls_context(directory: str, alpn: list[str] | None = None):
+    """A server TLS context with a fresh self-signed certificate for 127.0.0.1.
+
+    Returns (context, cert_path); the certificate is its own trust anchor.
+    Requires the openssl command-line tool.
+    """
+    import os
+    import ssl
+    import subprocess
+
+    cert, key = os.path.join(directory, "cert.pem"), os.path.join(directory, "key.pem")
+    subprocess.run(
+        ["openssl", "req", "-x509", "-newkey", "rsa:2048", "-nodes", "-days", "1",
+         "-subj", "/CN=127.0.0.1", "-addext", "subjectAltName=IP:127.0.0.1",
+         "-keyout", key, "-out", cert],
+        check=True, capture_output=True,
+    )
+    context = ssl.SSLContext(ssl.PROTOCOL_TLS_SERVER)
+    context.load_cert_chain(cert, key)
+    if alpn:
+        context.set_alpn_protocols(alpn)
+    return context, cert
+
+
+class H2Server:
+    """A minimal HTTP/2 server over TLS, enough to observe retransmission.
+
+    It is not a general HTTP/2 implementation: it does not decode HPACK,
+    enforce flow control or handle CONTINUATION. It records each completed
+    stream as {"conn", "stream", "body"} and asks `action(stream_record,
+    completed_so_far)` what to do: "ok" (200 with body "ok"), "refuse"
+    (RST_STREAM REFUSED_STREAM, RFC 9113 §8.7, connection kept), or
+    "refuse-close" (the same, then close the connection).
+
+    If ALPN selects http/1.1, the connection is served as HTTP/1.1 instead:
+    each request is recorded with "stream": None and answered by the same
+    action ("ok" -> 200; anything else -> close without replying).
+    """
+
+    PREFACE = b"PRI * HTTP/2.0\r\n\r\nSM\r\n\r\n"
+    REFUSED_STREAM = 7
+
+    def __init__(self, context, action) -> None:
+        self.streams: list[dict] = []
+        self.protocols: list[str | None] = []
+        self._context = context
+        self._action = action
+        self._lock = threading.Lock()
+        self._sock = socket.socket()
+        self._sock.bind(("127.0.0.1", 0))
+        self._sock.listen()
+        self._sock.settimeout(0.2)
+        self.port = self._sock.getsockname()[1]
+        self._stop = threading.Event()
+        self._threads: list[threading.Thread] = []
+        self._conns: list[socket.socket] = []
+        self._accept = threading.Thread(target=self._serve, daemon=True)
+        self._accept.start()
+
+    def url(self, path: str) -> str:
+        return f"https://127.0.0.1:{self.port}{path}"
+
+    def _serve(self) -> None:
+        index = 0
+        while not self._stop.is_set():
+            try:
+                raw, _ = self._sock.accept()
+            except (socket.timeout, OSError):
+                continue
+            thread = threading.Thread(target=self._run, args=(raw, index), daemon=True)
+            self._threads.append(thread)
+            thread.start()
+            index += 1
+
+    def _record(self, conn: int, stream: int | None, body: bytes) -> tuple[dict, list[dict]]:
+        with self._lock:
+            record = {"conn": conn, "stream": stream, "body": body}
+            self.streams.append(record)
+            return record, list(self.streams)
+
+    def _run(self, raw: socket.socket, index: int) -> None:
+        raw.settimeout(5)
+        try:
+            conn = self._context.wrap_socket(raw, server_side=True)
+        except (OSError, ValueError):
+            raw.close()
+            return
+        self._conns.append(conn)
+        protocol = conn.selected_alpn_protocol()
+        self.protocols.append(protocol)
+        try:
+            if protocol == "h2":
+                self._serve_h2(conn, index)
+            else:
+                self._serve_h1(conn, index)
+        except (OSError, ValueError, ConnectionError):
+            pass
+        finally:
+            conn.close()
+
+    def _serve_h1(self, conn, index: int) -> None:
+        reader = _RequestReader(conn)
+        while True:
+            request = reader.next()
+            if request is None:
+                return
+            record, done = self._record(index, None, request["body"])
+            if self._action(record, done) != "ok":
+                return
+            conn.sendall(b"HTTP/1.1 200 OK\r\nContent-Length: 2\r\n\r\nok")
+
+    @staticmethod
+    def _frame(kind: int, flags: int, stream: int, payload: bytes = b"") -> bytes:
+        return struct.pack("!I", len(payload))[1:] + bytes([kind, flags]) + struct.pack("!I", stream) + payload
+
+    def _serve_h2(self, conn, index: int) -> None:
+        if _recv_exact(conn, len(self.PREFACE)) != self.PREFACE:
+            return
+        conn.sendall(self._frame(4, 0, 0))  # our (empty) SETTINGS
+        bodies: dict[int, bytearray] = {}
+        while True:
+            header = _recv_exact(conn, 9)
+            length = int.from_bytes(header[:3], "big")
+            kind, flags = header[3], header[4]
+            stream = int.from_bytes(header[5:9], "big") & 0x7FFFFFFF
+            payload = _recv_exact(conn, length) if length else b""
+            if kind == 4 and not flags & 0x1:  # SETTINGS -> ACK
+                conn.sendall(self._frame(4, 0x1, 0))
+            elif kind == 6 and not flags & 0x1:  # PING -> ACK
+                conn.sendall(self._frame(6, 0x1, 0, payload))
+            elif kind == 7:  # GOAWAY
+                return
+            elif kind == 1:  # HEADERS opens a stream
+                bodies[stream] = bytearray()
+            elif kind == 0 and stream in bodies:  # DATA
+                pad = payload[0] if flags & 0x8 else 0
+                data = payload[1 : len(payload) - pad] if flags & 0x8 else payload
+                bodies[stream].extend(data)
+            if kind in (0, 1) and flags & 0x1 and stream in bodies:  # END_STREAM
+                record, done = self._record(index, stream, bytes(bodies.pop(stream)))
+                action = self._action(record, done)
+                if action == "ok":
+                    conn.sendall(
+                        self._frame(1, 0x4, stream, b"\x88")  # :status 200 (HPACK static 8)
+                        + self._frame(0, 0x1, stream, b"ok")
+                    )
+                else:
+                    conn.sendall(self._frame(3, 0, stream, struct.pack("!I", self.REFUSED_STREAM)))
+                    if action == "refuse-close":
+                        return
+
+    def close(self) -> None:
+        self._stop.set()
+        self._accept.join(2)
+        self._sock.close()
+        for conn in list(self._conns):
+            try:
+                conn.shutdown(socket.SHUT_RDWR)
+            except OSError:
+                pass
+        for thread in self._threads:
+            thread.join(2)
 
 
 def unused_port() -> int:

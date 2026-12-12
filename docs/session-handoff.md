@@ -2,7 +2,7 @@
 
 Updated 2026-12-11 UTC. The project is ready for initial Python application
 implementation on `design-0.1`. The scripts under `experiments/` are research
-prototypes. The application framework, transport, retrieval, and citation
+prototypes. The application framework, retrieval, and citation
 verification components still await implementation.
 
 The operator selected the [first research objective](decisions.md#first-research-objective)
@@ -163,6 +163,37 @@ read-only reconciliation. The local test baseline runs without credentials.
   have not been selected or validated. Preserve the original PDF for checking.
 - Specify source selection defaults and approval behavior, source-specific
   access policies, and how source and pricing information will be refreshed.
+- The [2026-12-12 transport audit](transport-security-audit.md) at `32b4335`
+  recommends addressing cross-origin request data, credential authorization
+  by source and resolved destination filtering before live integrations.
+  See the [verified findings and proposed patches](transport-patch-handoff.md).
+  The [independent response review](transport-audit-response-review.md)
+  reproduced 74 passing tests. M2 and repr redaction hold. Review CA fallback,
+  redirect headers, retry reporting and policy replacement before closing
+  remediation. H2 and H3 remain open. Keep the holds on authenticated live
+  integrations and unrestricted retrieval. The filtering proxy requirement
+  is recorded in decisions.md. The second-round fixes for those four points,
+  and for pacing, are described in the
+  [response revision](transport-audit-response.md#revision-after-review).
+  The [re-review](transport-audit-revision-review.md) confirmed most of
+  them, and reopened delivery reporting (`sent`), credential body headers,
+  limiter expiry and state growth, case-duplicate profile headers, and the
+  deadline's documented scope. All are fixed in the
+  [second revision](transport-audit-response.md#revision-after-second-review)
+  (111 tests pass), pending independent re-review. That round also found
+  and fixed libcurl silently re-sending a POST on a dead keep-alive
+  connection. The [third review](transport-audit-third-review.md)
+  confirmed most of it. It showed that HTTP/2 REFUSED_STREAM still
+  retransmits POST bodies, and that warnings-as-errors, raising preflight
+  predicates and the proxy CONNECT case undermined delivery reporting. The
+  [third revision](transport-audit-response.md#revision-after-third-review)
+  (126 tests pass, pending re-review) fixes the reporting issues. It adds
+  an opt-in `single_attempt` (fresh connection + HTTP/1.1) and a minimal
+  HTTP/2 test fixture. **Operator decisions are needed** on which calls use
+  `single_attempt`, and whether to rely on reconciliation or provider
+  idempotency, before billed or consequential submissions are enabled. H2
+  and H3 remain open, and the holds stay. Next after re-review:
+  source-bound credentials (H2).
 - The [shared transport](decisions.md#shared-transport-backend) passed local
   acceptance tests for routes, proxy-side DNS, redirects, credential
   isolation, TLS validation, and fail-closed behavior. Before live

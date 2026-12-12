@@ -11,10 +11,18 @@ import shutil
 import ssl
 import subprocess
 import tempfile
+import threading
+import time
 import unittest
+import warnings
 from contextlib import contextmanager
+from unittest import mock
+from urllib.parse import quote
+
+from curl_cffi.curl import CurlError
 
 from sciencebot.transport import (
+    API,
     CHROME,
     Credential,
     CredentialStore,
@@ -28,10 +36,19 @@ from sciencebot.transport import (
     Transport,
     TransportError,
     TransportPolicy,
+    TransportProfile,
     UpstreamError,
 )
 
-from .servers import HttpProxy, OriginServer, Socks5Proxy, unused_port
+from .servers import (
+    H2Server,
+    HttpProxy,
+    OriginServer,
+    ScriptedServer,
+    Socks5Proxy,
+    loopback_tls_context,
+    unused_port,
+)
 
 HTTP = frozenset({"http", "https"})
 ENV_PROXY_VARS = ("http_proxy", "https_proxy", "all_proxy", "no_proxy")
@@ -55,7 +72,11 @@ def proxy_environment(**values):
 
 
 def self_signed_server(test):
-    """An HTTPS origin with a self-signed certificate (skips if openssl is missing)."""
+    """An HTTPS origin with a self-signed certificate valid for 127.0.0.1.
+
+    Returns (server, cert_path); the certificate acts as its own test CA.
+    Skips if openssl is missing.
+    """
     if shutil.which("openssl") is None:
         test.skipTest("openssl not available")
     directory = tempfile.mkdtemp()
@@ -63,14 +84,36 @@ def self_signed_server(test):
     cert, key = os.path.join(directory, "cert.pem"), os.path.join(directory, "key.pem")
     subprocess.run(
         ["openssl", "req", "-x509", "-newkey", "rsa:2048", "-nodes", "-days", "1",
-         "-subj", "/CN=127.0.0.1", "-keyout", key, "-out", cert],
+         "-subj", "/CN=127.0.0.1", "-addext", "subjectAltName=IP:127.0.0.1",
+         "-keyout", key, "-out", cert],
         check=True, capture_output=True,
     )
     context = ssl.SSLContext(ssl.PROTOCOL_TLS_SERVER)
     context.load_cert_chain(cert, key)
     server = OriginServer("tls", tls_context=context)
     test.addCleanup(server.close)
-    return server
+    return server, cert
+
+
+@contextmanager
+def ca_environment(path):
+    """Point every CA-bundle environment variable the backend reads at path."""
+    names = ("REQUESTS_CA_BUNDLE", "CURL_CA_BUNDLE", "SSL_CERT_FILE")
+    saved = {name: os.environ.get(name) for name in names}
+    try:
+        for name in names:
+            os.environ[name] = path
+        yield
+    finally:
+        for name, value in saved.items():
+            if value is None:
+                os.environ.pop(name, None)
+            else:
+                os.environ[name] = value
+
+
+def encoded(url):
+    return quote(url, safe="")
 
 
 def fast_limiter():
@@ -143,10 +186,21 @@ class DirectRouteTests(unittest.TestCase):
         self.assertEqual(self.a.requests, [])
 
     def test_tls_certificate_validation_cannot_be_skipped(self):
-        server = self_signed_server(self)
+        server, _ = self_signed_server(self)
         with self.assertRaises(UpstreamError):
             self.transport().session("src").get(server.url("/ok"))
         self.assertEqual(server.requests, [], "no request may be sent over unverified TLS")
+
+    def test_ca_environment_variables_cannot_replace_trust_store(self):
+        server, cert = self_signed_server(self)
+        with ca_environment(cert), self.assertRaises(UpstreamError):
+            self.transport().session("src").get(server.url("/ok"))
+        self.assertEqual(server.requests, [])
+
+    def test_explicit_ca_bundle_is_used(self):
+        server, cert = self_signed_server(self)
+        response = self.transport(ca_bundle=cert).session("src").get(server.url("/ok"))
+        self.assertEqual(response.text(), "ok:tls")
 
     def test_redirect_limit(self):
         with self.assertRaises(RedirectLimitExceeded):
@@ -176,10 +230,11 @@ class DirectRouteTests(unittest.TestCase):
                 t.session("src").get(self.a.url(path))
 
     def test_inactivity_timeout_is_not_a_deadline(self):
-        with self.assertRaises(UpstreamError):
+        with self.assertRaises(UpstreamError) as caught:
             self.transport(read_inactivity_timeout=1, deadline=30).session("src").get(
                 self.a.url("/stall?s=4")
             )
+        self.assertTrue(caught.exception.sent, "the request was written before the stall")
 
     def test_credential_headers_from_caller_are_refused(self):
         with self.assertRaises(PolicyViolation):
@@ -206,6 +261,703 @@ class DirectRouteTests(unittest.TestCase):
         headers = self.a.requests[0]["headers"]
         self.assertNotIn("sec-ch-ua", headers)
         self.assertNotIn("Chrome/", headers.get("user-agent", ""))
+
+    # --- H1: cross-origin redirects ------------------------------------
+
+    def test_cross_origin_body_replay_is_refused(self):
+        target = self.b.url("/ok")
+        for code in (307, 308):
+            with self.subTest(code=code), self.assertRaises(PolicyViolation):
+                self.transport().session("src").post(
+                    self.a.url(f"/redirect?code={code}&to={encoded(target)}"),
+                    content=b"private-body",
+                )
+        self.assertEqual(self.b.requests, [], "nothing may reach the new origin")
+        self.assertTrue(any(e["event"] == "blocked_redirect" for e in self.events))
+
+    def test_cross_origin_redirect_of_unsafe_method_is_refused(self):
+        target = self.b.url("/ok")
+        for code in (301, 302, 307):
+            with self.subTest(code=code), self.assertRaises(PolicyViolation):
+                self.transport().session("src").request(
+                    "PUT", self.a.url(f"/redirect?code={code}&to={encoded(target)}")
+                )
+        self.assertEqual(self.b.requests, [])
+
+    def test_same_origin_307_and_308_preserve_body_and_headers(self):
+        for code in (307, 308):
+            with self.subTest(code=code):
+                self.a.requests.clear()
+                target = self.a.url("/ok")
+                self.transport().session("src").post(
+                    self.a.url(f"/redirect?code={code}&to={encoded(target)}"),
+                    content=b"body",
+                    headers={"X-Context": "marker"},
+                )
+                final = self.a.requests[1]
+                self.assertEqual((final["method"], final["body"]), ("POST", b"body"))
+                self.assertEqual(final["headers"].get("x-context"), "marker")
+
+    def test_caller_headers_do_not_follow_cross_origin_redirect(self):
+        profile = TransportProfile("custom", headers={"Accept": "text/html", "X-Profile": "p"})
+        target = self.b.url("/ok")
+        self.transport().session("src", profile).get(
+            self.a.url(f"/redirect?to={encoded(target)}"), headers={"X-Context": "private"}
+        )
+        first = self.a.requests[0]["headers"]
+        self.assertEqual((first.get("x-context"), first.get("x-profile")), ("private", "p"))
+        received = self.b.requests[0]["headers"]
+        self.assertNotIn("x-context", received)
+        # Unapproved profile fields stop at the origin; the default list continues.
+        self.assertNotIn("x-profile", received)
+        self.assertEqual(received.get("accept"), "text/html")
+
+    def test_profile_fields_cross_origins_only_when_approved(self):
+        profile = TransportProfile(
+            "custom", headers={"X-Profile": "p", "X-Other": "o"}, forward_headers={"x-profile"}
+        )
+        target = self.b.url("/ok")
+        self.transport().session("src", profile).get(self.a.url(f"/redirect?to={encoded(target)}"))
+        received = self.b.requests[0]["headers"]
+        self.assertEqual(received.get("x-profile"), "p")
+        self.assertNotIn("x-other", received)
+
+    def test_builtin_chrome_profile_keeps_its_headers_across_origins(self):
+        target = self.b.url("/ok")
+        self.transport().session("src", CHROME).get(self.a.url(f"/redirect?to={encoded(target)}"))
+        received = self.b.requests[0]["headers"]
+        self.assertEqual(received.get("accept-language"), CHROME.headers["Accept-Language"])
+        self.assertIn("sec-ch-ua", received, "impersonation headers are not profile fields")
+
+    def test_body_headers_removed_from_every_layer_when_body_dropped(self):
+        # The auditor's case: a profile declaring Content-Type and a custom
+        # field, POST answered by a cross-origin 303.
+        profile = TransportProfile(
+            "custom", headers={"Content-Type": "text/plain", "X-Context": "profile-marker"}
+        )
+        target = self.b.url("/ok")
+        self.transport().session("src", profile).post(
+            self.a.url(f"/redirect?code=303&to={encoded(target)}"),
+            content=b"body",
+            headers={"Content-Language": "en", "X-Caller": "caller-marker"},
+        )
+        received = self.b.requests[0]
+        self.assertEqual((received["method"], received["body"]), ("GET", b""))
+        for name in ("content-type", "content-language", "x-context", "x-caller"):
+            self.assertNotIn(name, received["headers"])
+
+    def test_same_origin_rewrite_also_drops_profile_body_headers(self):
+        profile = TransportProfile("custom", headers={"Content-Type": "text/plain"})
+        target = self.a.url("/ok")
+        self.transport().session("src", profile).post(
+            self.a.url(f"/redirect?code=303&to={encoded(target)}"), content=b"body"
+        )
+        self.assertEqual(self.a.requests[0]["headers"].get("content-type"), "text/plain")
+        self.assertNotIn("content-type", self.a.requests[1]["headers"])
+
+    # --- sent: covers the whole chain --------------------------------------
+
+    def test_sent_reports_an_earlier_dispatched_hop(self):
+        # The auditor's case: POST reaches A, A answers 303 to itself, and the
+        # next hop is refused by the deadline before dispatch.
+        t = Transport(
+            TransportPolicy(
+                route=Route.direct(), allow_direct=True, allowed_schemes=HTTP,
+                allow_private_destinations=True, deadline=0.5,
+            ),
+            rate_limiter=RateLimiter(min_interval=2),
+        )
+        self.addCleanup(t.close)
+        target = self.a.url("/ok")
+        with self.assertRaises(DeadlineExceeded) as caught:
+            t.session("src").post(
+                self.a.url(f"/redirect?code=303&to={encoded(target)}"), content=b"order"
+            )
+        self.assertEqual([r["method"] for r in self.a.requests], ["POST"])
+        self.assertTrue(caught.exception.sent)
+
+    def test_sent_after_refused_cross_origin_replay(self):
+        target = self.b.url("/ok")
+        with self.assertRaises(PolicyViolation) as caught:
+            self.transport().session("src").post(
+                self.a.url(f"/redirect?code=307&to={encoded(target)}"), content=b"body"
+            )
+        self.assertTrue(caught.exception.sent, "the POST reached the first origin")
+
+    def test_not_sent_when_nothing_was_dispatched(self):
+        t = self.transport()
+        with self.assertRaises(PolicyViolation) as caught:
+            t.session("src").get("ftp://127.0.0.1/x")
+        self.assertFalse(caught.exception.sent)
+        with self.assertRaises(UpstreamError) as caught:
+            t.session("src").post(f"http://127.0.0.1:{unused_port()}/", content=b"x")
+        self.assertFalse(caught.exception.sent, "connection refused before the request was written")
+
+    def test_sent_when_failure_follows_dispatch(self):
+        with self.assertRaises(ResponseTooLarge) as caught:
+            self.transport().session("src").get(self.a.url("/big?n=5000"), max_response_bytes=100)
+        self.assertTrue(caught.exception.sent)
+
+    # --- policy is fixed for the transport's lifetime ----------------------
+
+    def test_policy_and_ca_bundle_cannot_be_replaced(self):
+        t = self.transport()
+        with self.assertRaises(AttributeError):
+            t.policy = TransportPolicy(route=Route.direct())
+        with self.assertRaises(AttributeError):
+            t.ca_bundle = "/tmp/other.pem"
+
+    def test_caller_headers_are_not_restored_after_leaving_origin(self):
+        # a -> a -> b -> a: caller headers on the first two hops only.
+        back = self.a.url("/ok")
+        via_b = self.b.url(f"/redirect?to={encoded(back)}")
+        same = self.a.url(f"/redirect?to={encoded(via_b)}")
+        response = self.transport().session("src").get(
+            self.a.url(f"/redirect?to={encoded(same)}"), headers={"X-Context": "private"}
+        )
+        self.assertEqual(response.text(), "ok:a")
+        seen = [r["headers"].get("x-context") for r in self.a.requests]
+        self.assertEqual(seen, ["private", "private", None])
+        self.assertNotIn("x-context", self.b.requests[0]["headers"])
+
+    def test_303_drops_entity_headers_with_body(self):
+        target = self.b.url("/ok")
+        self.transport().session("src").post(
+            self.a.url(f"/redirect?code=303&to={encoded(target)}"), json={"q": "private"}
+        )
+        self.assertEqual(self.a.requests[0]["headers"].get("content-type"), "application/json")
+        self.assertNotIn("content-type", self.b.requests[0]["headers"])
+
+    def test_303_preserves_head(self):
+        target = self.b.url("/ok")
+        self.transport().session("src").request(
+            "HEAD", self.a.url(f"/redirect?code=303&to={encoded(target)}")
+        )
+        self.assertEqual(self.b.requests[0]["method"], "HEAD")
+
+    def test_malformed_redirect_target_is_a_policy_violation(self):
+        t = self.transport()
+        for target in ("http://127.0.0.1:99999/", "http://127.0.0.1:0/"):
+            with self.subTest(target=target), self.assertRaises(PolicyViolation):
+                t.session("src").get(self.a.url(f"/redirect?to={encoded(target)}"))
+        blocked = [e for e in self.events if e["event"] == "blocked_redirect"]
+        self.assertEqual([e["origin"] for e in blocked], ["<invalid>", "<invalid>"])
+
+    # --- M1: deadline covers rate-limit waits ----------------------------
+
+    def test_rate_limit_wait_counts_against_deadline(self):
+        t = Transport(
+            TransportPolicy(
+                route=Route.direct(), allow_direct=True, allowed_schemes=HTTP,
+                allow_private_destinations=True, deadline=0.25,
+            ),
+            rate_limiter=RateLimiter(min_interval=0.65),
+            on_event=self.events.append,
+        )
+        self.addCleanup(t.close)
+        session = t.session("src")
+        session.get(self.a.url("/ok"))
+        started = time.monotonic()
+        with self.assertRaises(DeadlineExceeded) as caught:
+            session.get(self.a.url("/ok"))
+        self.assertFalse(caught.exception.sent)
+        self.assertLess(time.monotonic() - started, 0.2, "must refuse, not wait")
+        self.assertEqual(len(self.a.requests), 1, "nothing may be dispatched after expiry")
+
+    def test_saturated_slots_count_against_deadline(self):
+        limiter = RateLimiter(min_interval=0, max_concurrency=1)
+        t = Transport(
+            TransportPolicy(
+                route=Route.direct(), allow_direct=True, allowed_schemes=HTTP,
+                allow_private_destinations=True, deadline=0.3,
+            ),
+            rate_limiter=limiter,
+        )
+        self.addCleanup(t.close)
+        release = threading.Event()
+
+        def hold():
+            with limiter.slot(self.b.url("/")):
+                release.wait(2)
+
+        holder = threading.Thread(target=hold)
+        holder.start()
+        self.addCleanup(holder.join)
+        self.addCleanup(release.set)
+        time.sleep(0.05)
+        with self.assertRaises(DeadlineExceeded) as caught:
+            t.session("src").get(self.a.url("/ok"))
+        self.assertFalse(caught.exception.sent)
+        self.assertEqual(self.a.requests, [])
+
+    # --- M2: size limits while receiving ---------------------------------
+
+    def test_per_request_limit_stops_transfer(self):
+        t = self.transport()
+        for path in ("/big?n=65536", "/bigchunked?n=65536"):
+            with self.subTest(path=path), self.assertRaises(ResponseTooLarge):
+                t.session("src").get(self.a.url(path), max_response_bytes=32)
+        self.assertFalse([e for e in self.events if e["event"] == "response"])
+        # The session remains usable afterwards.
+        self.assertEqual(t.session("src").get(self.a.url("/ok")).text(), "ok:a")
+
+    def test_size_limit_boundary(self):
+        session = self.transport().session("src")
+        self.assertEqual(len(session.get(self.a.url("/big?n=100"), max_response_bytes=100).content), 100)
+        with self.assertRaises(ResponseTooLarge):
+            session.get(self.a.url("/big?n=101"), max_response_bytes=100)
+
+    def test_size_limit_counts_decoded_bytes(self):
+        session = self.transport().session("src")
+        with self.assertRaises(ResponseTooLarge):
+            session.get(self.a.url("/gzip?n=200000"), max_response_bytes=100000)
+        response = session.get(self.a.url("/gzip?n=1000"), max_response_bytes=1000)
+        self.assertEqual(response.content, b"x" * 1000)
+
+    def test_size_limit_applies_to_redirect_bodies(self):
+        target = self.b.url("/ok")
+        with self.assertRaises(ResponseTooLarge):
+            self.transport().session("src").get(
+                self.a.url(f"/redirect?pad=5000&to={encoded(target)}"), max_response_bytes=1000
+            )
+        self.assertEqual(self.b.requests, [])
+
+    def test_invalid_per_request_limits_are_rejected(self):
+        session = self.transport().session("src")
+        for value in (0, -1, 1.5, True):
+            with self.subTest(value=value), self.assertRaises(ValueError):
+                session.get(self.a.url("/ok"), max_response_bytes=value)
+        self.assertEqual(self.a.requests, [])
+
+    def test_concurrent_requests_keep_their_own_limits(self):
+        session = self.transport().session("src")
+        results = {}
+
+        def fetch(name, limit):
+            try:
+                results[name] = len(session.get(self.a.url("/bigchunked?n=300000"), max_response_bytes=limit).content)
+            except ResponseTooLarge:
+                results[name] = "too large"
+
+        threads = [
+            threading.Thread(target=fetch, args=("small", 1000)),
+            threading.Thread(target=fetch, args=("large", 1_000_000)),
+        ]
+        for thread in threads:
+            thread.start()
+        for thread in threads:
+            thread.join()
+        self.assertEqual(results, {"small": "too large", "large": 300000})
+
+    # --- M3 and profile identity -----------------------------------------
+
+    def test_response_repr_omits_url_headers_and_body(self):
+        response = self.transport().session("src").get(self.a.url("/ok?token=secret-marker"))
+        self.assertNotIn("secret-marker", repr(response))
+        self.assertNotIn("ok:a", repr(response))
+
+    def test_conflicting_profile_definitions_are_refused(self):
+        t = self.transport()
+        t.session("src", TransportProfile("custom", headers={"X-A": "1"}))
+        with self.assertRaises(PolicyViolation):
+            t.session("src", TransportProfile("custom", headers={"X-A": "2"}))
+        t.session("src", TransportProfile("custom", headers={"X-A": "1"}))
+
+
+class SecondReviewTests(unittest.TestCase):
+    """Regressions for docs/transport-audit-revision-review.md."""
+
+    def setUp(self):
+        self.a = OriginServer("a")
+        self.b = OriginServer("b")
+        self.events = []
+        self.addCleanup(self.a.close)
+        self.addCleanup(self.b.close)
+
+    def transport(self, credentials=None, on_event=None, **policy):
+        settings = dict(
+            route=Route.direct(), allow_direct=True, allowed_schemes=HTTP,
+            allow_private_destinations=True,
+        )
+        settings.update(policy)
+        t = Transport(
+            TransportPolicy(**settings),
+            credentials=credentials,
+            rate_limiter=fast_limiter(),
+            on_event=on_event or self.events.append,
+        )
+        self.addCleanup(t.close)
+        return t
+
+    def scripted(self, respond):
+        server = ScriptedServer(respond)
+        self.addCleanup(server.close)
+        return server
+
+    @staticmethod
+    def trace(server):
+        """Close the fixture, check its threads ended, return the request trace."""
+        server.close()
+        assert server.leaked_threads == 0, "fixture handler threads outlived close()"
+        return [(r["conn"], r["method"], r["path"], r["body"], r["complete"]) for r in server.requests]
+
+    # --- Finding 1: sent=False requires positive evidence ------------------
+
+    def test_code_1_after_post_was_received_reports_sent(self):
+        # The auditor's case: the server reads the whole POST, then answers
+        # without an HTTP status line. libcurl reports code 1.
+        server = self.scripted(lambda request, earlier: b"not http\n")
+        with self.assertRaises(TransportError) as caught:
+            self.transport().session("src").post(server.url("/"), content=b"abcd")
+        self.assertEqual(self.trace(server), [(0, "POST", "/", b"abcd", True)])
+        self.assertEqual(server.connections, 1)
+        self.assertIsInstance(caught.exception, UpstreamError, "a server reply, not a policy refusal")
+        self.assertEqual(caught.exception.curl_code, 1)
+        self.assertTrue(caught.exception.sent)
+
+    def test_libcurl_does_not_silently_resend_a_post(self):
+        # The first POST read is answered by closing its connection, whichever
+        # connection carries it. Over a reused keep-alive connection libcurl
+        # would reconnect and send the POST again; the transport must not.
+        def respond(request, earlier):
+            first_post = request["method"] == "POST" and not any(
+                r["method"] == "POST" for r in earlier
+            )
+            return None if first_post else ScriptedServer.OK
+
+        server = self.scripted(respond)
+        session = self.transport().session("src")
+        session.get(server.url("/warm"))
+        with self.assertRaises(TransportError) as caught:
+            session.post(server.url("/order"), content=b"order-1")
+        self.assertTrue(caught.exception.sent)
+        self.assertEqual(
+            self.trace(server),
+            [(0, "GET", "/warm", b"", True), (1, "POST", "/order", b"order-1", True)],
+            "exactly one POST, on a fresh connection",
+        )
+        self.assertEqual(server.connections, 2)
+
+    def test_safe_method_on_dead_reused_connection_may_reconnect(self):
+        # Documented behaviour, kept for safe methods: the second GET reuses
+        # the warmed connection, that connection dies, and libcurl resends the
+        # GET on a new one. The trace proves the reuse and the resend.
+        def respond(request, earlier):
+            if request["path"] == "/again" and not any(r["path"] == "/again" for r in earlier):
+                return None
+            return ScriptedServer.OK
+
+        server = self.scripted(respond)
+        session = self.transport().session("src")
+        session.get(server.url("/warm"))
+        self.assertEqual(session.get(server.url("/again")).status, 200)
+        self.assertEqual(
+            self.trace(server),
+            [(0, "GET", "/warm", b"", True), (0, "GET", "/again", b"", True),
+             (1, "GET", "/again", b"", True)],
+        )
+
+    def test_refused_connection_after_earlier_success_is_unsent(self):
+        # REQUEST_SIZE must describe this transfer, not the handle's history.
+        session = self.transport().session("src")
+        session.get(self.a.url("/ok"))
+        with self.assertRaises(UpstreamError) as caught:
+            session.post(f"http://127.0.0.1:{unused_port()}/", content=b"x")
+        self.assertFalse(caught.exception.sent)
+
+    # --- Finding 2: preflight and event sinks keep delivery state --------
+
+    def test_preflight_rejection_after_response_reports_sent(self):
+        t = self.transport()
+        with self.assertRaises(RouteUnavailable) as caught:
+            t.preflight(self.a.url("/ok"), expect=lambda r: False)
+        self.assertTrue(caught.exception.sent)
+
+    def test_preflight_wrapping_preserves_sent(self):
+        t = self.transport(max_response_bytes=32)
+        with self.assertRaises(RouteUnavailable) as caught:
+            t.preflight(self.a.url("/big?n=100"), expect=lambda r: True)
+        self.assertTrue(caught.exception.sent)
+        with self.assertRaises(RouteUnavailable) as caught:
+            t.preflight(f"http://127.0.0.1:{unused_port()}/", expect=lambda r: True)
+        self.assertFalse(caught.exception.sent)
+
+    def test_event_sink_failure_does_not_mask_delivery_or_result(self):
+        def failing_sink(event):
+            raise TransportError("sink failure")
+
+        target = self.a.url("/ok")
+        with self.assertWarns(RuntimeWarning):
+            response = self.transport(on_event=failing_sink).session("src").post(
+                self.a.url(f"/redirect?code=303&to={encoded(target)}"), content=b"order"
+            )
+        self.assertEqual(response.text(), "ok:a")
+        self.assertEqual([r["method"] for r in self.a.requests], ["POST", "GET"])
+
+    def test_event_sink_failure_does_not_replace_primary_error(self):
+        def failing_sink(event):
+            raise RuntimeError("sink failure")
+
+        with self.assertWarns(RuntimeWarning), self.assertRaises(ResponseTooLarge) as caught:
+            self.transport(on_event=failing_sink).session("src").get(
+                self.a.url("/big?n=100"), max_response_bytes=10
+            )
+        self.assertTrue(caught.exception.sent)
+
+    # --- Finding 3: body headers from every layer, credentials included ----
+
+    def test_credential_body_headers_removed_after_rewrite(self):
+        store = CredentialStore([
+            Credential(self.a.url("/"), {
+                "Authorization": "Bearer synthetic",
+                "Content-Type": "text/plain",
+                "Digest": "sha-256=synthetic",
+            })
+        ])
+        target = self.a.url("/ok")
+        self.transport(credentials=store).session("src").post(
+            self.a.url(f"/redirect?code=303&to={encoded(target)}"), content=b"body"
+        )
+        first, second = (r["headers"] for r in self.a.requests)
+        self.assertEqual(first.get("content-type"), "text/plain")
+        self.assertEqual(second.get("authorization"), "Bearer synthetic")
+        self.assertNotIn("content-type", second)
+        self.assertNotIn("digest", second)
+
+    def test_approved_profile_body_header_removed_after_rewrite_on_later_hops(self):
+        profile = TransportProfile(
+            "custom", headers={"Digest": "sha-256=synthetic"}, forward_headers={"Digest"}
+        )
+        final = self.a.url("/ok")
+        via_b = self.b.url(f"/redirect?to={encoded(final)}")
+        self.transport().session("src", profile).post(
+            self.a.url(f"/redirect?code=303&to={encoded(via_b)}"), content=b"body"
+        )
+        self.assertEqual(self.a.requests[0]["headers"].get("digest"), "sha-256=synthetic")
+        self.assertNotIn("digest", self.b.requests[0]["headers"])
+        self.assertNotIn("digest", self.a.requests[1]["headers"])
+
+    # --- Finding 6: late completion is recorded, not converted ------------
+
+    def test_late_completion_is_kept_and_marked(self):
+        def slow_sink(event):
+            if event["event"] == "response":
+                time.sleep(0.3)
+
+        response = self.transport(on_event=slow_sink, deadline=0.2).session("src").get(
+            self.a.url("/ok")
+        )
+        self.assertEqual(response.text(), "ok:a")
+        self.assertTrue(response.late)
+        on_time = self.transport().session("src").get(self.a.url("/ok"))
+        self.assertFalse(on_time.late)
+
+    def test_transport_requires_monotonic_limiter_clock(self):
+        with self.assertRaises(ValueError):
+            Transport(
+                TransportPolicy(route=Route.direct(), allow_direct=True),
+                rate_limiter=RateLimiter(clock=lambda: 0.0),
+            )
+
+
+class ThirdReviewTests(unittest.TestCase):
+    """Regressions for docs/transport-audit-third-review.md."""
+
+    def setUp(self):
+        self.a = OriginServer("a")
+        self.addCleanup(self.a.close)
+
+    def transport(self, on_event=None, **policy):
+        settings = dict(
+            route=Route.direct(), allow_direct=True, allowed_schemes=HTTP,
+            allow_private_destinations=True,
+        )
+        settings.update(policy)
+        t = Transport(TransportPolicy(**settings), rate_limiter=fast_limiter(), on_event=on_event)
+        self.addCleanup(t.close)
+        return t
+
+    def h2_server(self, action):
+        if shutil.which("openssl") is None:
+            self.skipTest("openssl not available")
+        directory = tempfile.mkdtemp()
+        self.addCleanup(shutil.rmtree, directory)
+        context, cert = loopback_tls_context(directory, ["h2", "http/1.1"])
+        server = H2Server(context, action)
+        self.addCleanup(server.close)
+        return server, cert
+
+    @staticmethod
+    def refuse_first(mode):
+        return lambda record, done: mode if len(done) == 1 else "ok"
+
+    # --- Finding 1: HTTP/2 REFUSED_STREAM retransmission ----------------
+
+    def test_http2_refused_stream_is_retransmitted_by_libcurl(self):
+        # Characterization (RFC 9113 §8.7 permits this retry): the body is
+        # transmitted twice and the caller sees a single success.
+        for profile in (API, CHROME):
+            for mode in ("refuse", "refuse-close"):
+                with self.subTest(profile=profile.name, mode=mode):
+                    server, cert = self.h2_server(self.refuse_first(mode))
+                    response = self.transport(ca_bundle=cert).session("src", profile).post(
+                        server.url("/order"), content=b"abcd"
+                    )
+                    server.close()
+                    self.assertEqual(response.status, 200)
+                    self.assertEqual(server.protocols, ["h2", "h2"])
+                    self.assertEqual([s["body"] for s in server.streams], [b"abcd", b"abcd"])
+
+    def test_single_attempt_transmits_once_despite_refused_stream(self):
+        for profile in (API, CHROME):
+            with self.subTest(profile=profile.name):
+                server, cert = self.h2_server(self.refuse_first("refuse"))
+                with self.assertRaises(TransportError) as caught:
+                    self.transport(ca_bundle=cert).session("src", profile).post(
+                        server.url("/order"), content=b"abcd", single_attempt=True
+                    )
+                server.close()
+                self.assertTrue(caught.exception.sent)
+                self.assertEqual(server.protocols, ["http/1.1"])
+                self.assertEqual([s["body"] for s in server.streams], [b"abcd"])
+
+    def test_single_attempt_disables_reconnect_for_safe_methods(self):
+        def respond(request, earlier):
+            if request["path"] == "/again" and not any(r["path"] == "/again" for r in earlier):
+                return None
+            return ScriptedServer.OK
+
+        server = ScriptedServer(respond)
+        self.addCleanup(server.close)
+        session = self.transport().session("src")
+        session.get(server.url("/warm"))
+        with self.assertRaises(TransportError) as caught:
+            session.get(server.url("/again"), single_attempt=True)
+        self.assertTrue(caught.exception.sent)
+        server.close()
+        self.assertEqual(server.leaked_threads, 0)
+        self.assertEqual(
+            [(r["conn"], r["path"]) for r in server.requests], [(0, "/warm"), (1, "/again")],
+            "a fresh connection and a single attempt",
+        )
+
+    # --- Finding 2: event sinks under strict warning policies ------------
+
+    @staticmethod
+    def failing_sink(event):
+        raise ValueError("sink detail secret-marker")
+
+    def test_sink_failure_under_warnings_as_errors_keeps_success(self):
+        t = self.transport(on_event=self.failing_sink)
+        with warnings.catch_warnings():
+            warnings.simplefilter("error", RuntimeWarning)
+            response = t.session("src").post(self.a.url("/ok"), content=b"x")
+        self.assertEqual(response.text(), "ok:a")
+        self.assertGreater(t.dropped_events, 0)
+
+    def test_sink_failure_under_warnings_as_errors_keeps_primary_error(self):
+        t = self.transport(on_event=self.failing_sink)
+        with warnings.catch_warnings():
+            warnings.simplefilter("error", RuntimeWarning)
+            with self.assertRaises(ResponseTooLarge) as caught:
+                t.session("src").get(self.a.url("/big?n=100"), max_response_bytes=10)
+        self.assertTrue(caught.exception.sent)
+
+    def test_failing_warning_hook_does_not_alter_outcome(self):
+        t = self.transport(on_event=self.failing_sink)
+        with warnings.catch_warnings():
+            warnings.simplefilter("always", RuntimeWarning)
+            with mock.patch("warnings.showwarning", side_effect=OSError("hook failed")):
+                response = t.session("src").get(self.a.url("/ok"))
+                with self.assertRaises(ResponseTooLarge):
+                    t.session("src").get(self.a.url("/big?n=100"), max_response_bytes=10)
+        self.assertEqual(response.text(), "ok:a")
+
+    def test_sink_warning_names_only_the_exception_type(self):
+        t = self.transport(on_event=self.failing_sink)
+        with warnings.catch_warnings(record=True) as caught:
+            warnings.simplefilter("always", RuntimeWarning)
+            t.session("src").get(self.a.url("/ok?token=query-marker"))
+        text = " ".join(str(w.message) for w in caught)
+        self.assertIn("ValueError", text)
+        self.assertNotIn("secret-marker", text)
+        self.assertNotIn("query-marker", text)
+
+    def test_sink_process_control_exceptions_propagate(self):
+        def interrupting_sink(event):
+            raise KeyboardInterrupt
+
+        with self.assertRaises(KeyboardInterrupt):
+            self.transport(on_event=interrupting_sink).session("src").get(self.a.url("/ok"))
+
+    # --- Finding 3: preflight predicates that raise ----------------------
+
+    def test_preflight_predicate_raising_reports_delivered_failure(self):
+        t = self.transport()
+        for raised in (TransportError("predicate"), ValueError("predicate")):
+            with self.subTest(raised=type(raised).__name__):
+                def expect(response, raised=raised):
+                    raise raised
+
+                with self.assertRaises(RouteUnavailable) as caught:
+                    t.preflight(self.a.url("/ok"), expect=expect)
+                self.assertTrue(caught.exception.sent)
+                self.assertIs(caught.exception.__cause__, raised)
+
+    def test_preflight_predicate_process_control_propagates(self):
+        def expect(response):
+            raise KeyboardInterrupt
+
+        with self.assertRaises(KeyboardInterrupt):
+            self.transport().preflight(self.a.url("/ok"), expect=expect)
+
+    # --- Finding 4: what sent=False covers --------------------------------
+
+    def test_proxy_negotiation_without_destination_request_is_unsent(self):
+        # The auditor's case: the proxy accepts CONNECT, then closes before
+        # TLS completes. The destination request was never written (False),
+        # but the proxy did learn the destination authority.
+        proxy = HttpProxy({"origin-a.test": "127.0.0.1"}, mode="close-after-connect")
+        self.addCleanup(proxy.close)
+        t = Transport(TransportPolicy(route=Route.proxy(proxy.url)), rate_limiter=fast_limiter())
+        self.addCleanup(t.close)
+        with self.assertRaises(TransportError) as caught:
+            t.session("src").post(f"https://origin-a.test:{self.a.port}/ok", content=b"x")
+        self.assertFalse(caught.exception.sent)
+        self.assertEqual(
+            proxy.connections, [{"method": "CONNECT", "host": "origin-a.test", "port": self.a.port}]
+        )
+        self.assertEqual(self.a.requests, [])
+
+    def test_handle_setup_failure_is_a_transport_error(self):
+        t = self.transport()
+        with mock.patch(
+            "sciencebot.transport.client._prepare_handle", side_effect=CurlError("synthetic")
+        ):
+            with self.assertRaises(UpstreamError) as caught:
+                t.session("src").post(self.a.url("/ok"), content=b"x")
+        self.assertFalse(caught.exception.sent)
+        self.assertEqual(self.a.requests, [])
+
+    def test_handle_setup_failure_after_earlier_hop_reports_sent(self):
+        from sciencebot.transport import client
+
+        real = client._prepare_handle
+        calls = []
+
+        def fail_second(*args, **kwargs):
+            calls.append(1)
+            if len(calls) == 2:
+                raise CurlError("synthetic")
+            return real(*args, **kwargs)
+
+        target = self.a.url("/ok")
+        with mock.patch("sciencebot.transport.client._prepare_handle", side_effect=fail_second):
+            with self.assertRaises(UpstreamError) as caught:
+                self.transport().session("src").post(
+                    self.a.url(f"/redirect?code=303&to={encoded(target)}"), content=b"x"
+                )
+        self.assertTrue(caught.exception.sent, "the POST reached the first hop")
 
 
 class ProxyRouteTests(unittest.TestCase):
@@ -301,7 +1053,9 @@ class ProxyRouteTests(unittest.TestCase):
             t.preflight(self.a.url("/ok", host="origin-a.test"), expect=lambda r: False)
         dead = self.transport(Route.proxy(f"socks5h://127.0.0.1:{unused_port()}"))
         with self.assertRaises(RouteUnavailable):
-            dead.preflight(self.a.url("/ok", host="origin-a.test"))
+            dead.preflight(self.a.url("/ok", host="origin-a.test"), expect=lambda r: True)
+        with self.assertRaises(TypeError, msg="an expectation is required"):
+            t.preflight(self.a.url("/ok", host="origin-a.test"))
 
 
 if __name__ == "__main__":

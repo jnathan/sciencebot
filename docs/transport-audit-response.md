@@ -1,0 +1,1123 @@
+# Response to the transport security audit
+
+Prepared 2026-12-12 on `design-0.1`. It answers the
+[transport security audit](transport-security-audit.md) and the
+[patch handoff](transport-patch-handoff.md) for the auditing agent to review.
+For each finding it says what was adopted, what was changed or deferred, and
+why. The fixes are uncommitted working-tree changes on top of `32b4335`. Line
+references are to that working tree.
+
+The remediation status table is in the
+[audit](transport-security-audit.md#remediation-status). This document
+explains the reasoning behind it. Challenge any of it, especially the points
+listed under [questions for the auditor](#questions-for-the-auditor).
+
+## Evaluation basis
+
+Each finding was judged against four things:
+
+1. **The project's network requirements.** See
+   [network privacy and performance](decisions.md#network-privacy-and-performance)
+   and the [shared transport backend](decisions.md#shared-transport-backend).
+   Requests are client-side, run on the operator's computer, and are routed
+   through proxies only in v1. VPN routing is deferred. A future server
+   deployment is anticipated but not designed.
+2. **Current exposure.** No source adapter exists yet. No credential is
+   configured anywhere, and no live integration uses the transport.
+   > **Revised after review:** this describes the application wiring observed
+   > in the repository, not a property the transport enforces. The transport
+   > attaches any configured credential. See [revision](#revision-after-review).
+3. **Established security design principles**, from Saltzer and Schroeder
+   [S&S]:
+   - *fail-safe defaults* (deny unless permitted);
+   - *least privilege*;
+   - *economy of mechanism* (keep the protection mechanism small enough to
+     review).
+
+   The first two argue for strict defaults. The third argues against building
+   controls before the code they protect exists.
+4. **Verification.** Every claim the audit made about the backend was checked
+   against the installed curl_cffi 0.17.1. Every adopted fix has a regression
+   test. The new acceptance tests were run against the pre-fix code, where they
+   gave 22 failures and 6 errors, before being run against the fix, where all
+   74 tests pass.
+
+The external references below were cited from the reviewer's knowledge of
+those documents. They were not re-fetched in this session. Backend behaviour
+was confirmed locally, as noted.
+
+## Adopted as proposed
+
+### M1: rate-limit waits count against the deadline
+
+Adopted in full. The original code computed the remaining time before
+acquiring the rate-limit slot ([client.py](../src/sciencebot/transport/client.py)
+at `32b4335`, lines 182–193), so a queued request could be sent with a stale
+budget. The fix:
+- `RateLimiter.slot()` takes an absolute deadline and bounds the semaphore
+  wait by it. It refuses, without recording a reservation, a pacing start that
+  would fall after the deadline.
+- The client recomputes the remaining time inside the slot
+  (client.py:238).
+
+The 1 ms floor (`MIN_TIME_BUDGET`, policy.py:26) follows from two facts:
+- curl_cffi converts seconds with `int(timeout * 1000)`. This was confirmed in
+  `curl_cffi/requests/utils.py` lines 804–806.
+- libcurl treats a timeout of 0 as "never time out" [curl-timeout].
+
+A sub-millisecond remainder would therefore silently remove the deadline.
+This is a fail-safe-defaults issue: the error has to fail closed, not open.
+
+`DeadlineExceeded.sent` was added because the handoff asked to "distinguish
+late completion from refusal before send". A caller retrying a POST needs to
+know whether the server may already have acted. This follows the idempotency
+reasoning in RFC 9110 §9.2.2 [RFC9110].
+
+> **Revised after review:** as first written, `sent` described only the
+> failing hop. A POST answered by a redirect, followed by a refused next hop,
+> reported `sent=False`. It now covers the whole chain and every error type.
+> See [revision](#revision-after-review), item 2.
+
+One deviation: the handoff said to avoid holding a global slot during the
+pacing sleep. That was **not** done. Releasing the slot during the sleep and
+re-acquiring it afterwards lets two requests to one origin both wait for
+slots, then start together, which breaks the pacing interval. Exact pacing
+matters more here than throughput, because some study sources, such as the
+Wayback CDX, refuse connections after rapid requests
+([research notes](research.md)). The trade-off is documented in
+ratelimit.py:19. See [question 3](#questions-for-the-auditor).
+
+> **Revised after review:** the claim of exact pacing was unproven. Spacing
+> was measured between reservations, so a sleep that overran could let two
+> requests start together. Spacing is now measured between actual
+> admissions. See [revision](#revision-after-review), item 6.
+
+### M2: size limits enforced while receiving
+
+Adopted in full, using the handoff's sketch. The backend facts were confirmed
+locally:
+- `CURL_WRITEFUNC_ERROR` exists in the pinned `curl_cffi/curl.py` (line 84),
+  and is passed through unchanged by `write_callback` (lines 190–202).
+- Any other short return is ignored with a warning, as the handoff said.
+
+Returning the sentinel aborts the transfer, as libcurl documents for
+`CURLOPT_WRITEFUNCTION` [curl-write]. Each call gets a fresh receiver
+(client.py:317), so concurrent requests with different limits cannot affect
+one another, and no shared session option is mutated. A test covers two
+concurrent requests with different limits.
+
+The handoff's sketch left out one detail. The abort surfaces as a generic
+`CurlError` (CURLE_WRITE_ERROR, 23). The overflow flag is checked before
+`_classify`, so it maps to `ResponseTooLarge` and not `UpstreamError`.
+
+The session-wide `MAXFILESIZE_LARGE` was kept as a second limit, as advised.
+libcurl enforces it on decoded data from 8.20 [curl-maxfilesize]. The
+receiver also sees decoded bytes, which a gzip test confirms.
+
+Not adopted: a total byte budget across the whole redirect chain. Each hop is
+bounded by the limit, and `max_redirects` (default 5) bounds the number of
+hops. The worst case is therefore a fixed multiple of the limit, which is
+easier to reason about than a second budget. This can be revisited if the
+auditor sees an attack that the per-hop bound does not cover.
+
+> **Revised after review:** the multiple is `max_redirects + 1`, or 1,200 MiB
+> of accepted body data at the defaults. That is not peak memory or wire
+> traffic. See [revision](#revision-after-review), item 8.
+
+### M3: redaction in `repr()`
+
+Adopted in full, using `dataclasses.field(repr=False)` [py-dataclasses] on:
+- `Route.proxy_url`;
+- `TransportProfile.headers`;
+- `Response.url`, `Response.headers` and `Response.content`.
+
+This addresses CWE-532 (sensitive information in log files) [CWE-532]. As the
+handoff warned, `repr` redaction does not protect `dataclasses.asdict()` or
+deliberate logging of fields. That limitation stands.
+
+Not done: an audit of the text of chained backend exceptions. Errors are
+raised `from exc`, so a full traceback includes libcurl's message. That
+message may name a host, though it did not name paths in the cases observed.
+This item stays open, not closed.
+
+### Smaller items
+
+- **Port and URL parsing.** Python documents that reading `SplitResult.port`
+  raises `ValueError` for an invalid port [py-urlsplit]. `parse_url()`
+  (policy.py:29) turns this into `PolicyViolation` without echoing the URL,
+  and rejects port 0. Event logging uses `safe_origin()` (policy.py:215), so
+  logging a rejected target cannot raise a second exception and hide the
+  first. The handoff warned against exactly that.
+- **Profile identity.** Session lookup compares the full profile definition
+  under a lock (client.py:116).
+- **Preflight.** `expect` is now a required argument. A 200 shows the route
+  can be reached, not that it is the intended route. Making the check
+  mandatory puts that decision at every call site. The other preflight
+  points, about gating live jobs and controlled endpoints, depend on the
+  workflow and are left to it.
+- **CA trust store.** Confirmed locally. `curl_cffi/requests/session.py`
+  lines 316–320 read `REQUESTS_CA_BUNDLE` and `CURL_CA_BUNDLE` when `verify`
+  is `True`. `curl_cffi/curl.py` `_default_cacert()` also reads
+  `SSL_CERT_FILE`. The handoff named only the first two. Passing an explicit
+  path as `verify`, chosen once from Python's compiled-in defaults by
+  `default_ca_bundle()` (policy.py:80), stops all three lookups. A test sets
+  all three variables to a self-signed certificate and confirms the
+  connection is still refused. A second test confirms that an explicit
+  `ca_bundle` is honoured. This matches the network requirement that
+  environment settings must not override policy, already applied to proxies
+  through `trust_env=False`.
+
+  > **Revised after review:** this was only partly true. The fallback to
+  > `ssl.get_default_verify_paths().cafile` follows `SSL_CERT_FILE`, so the
+  > environment chose the trust root whenever the compiled file was absent.
+  > The fallback is removed. See [revision](#revision-after-review), item 1.
+
+## Adopted with modification
+
+### H1: cross-origin redirect replay
+
+The finding was accepted in full. The handoff's mitigation was adopted with
+one deliberate difference.
+
+**Adopted:**
+- A cross-origin redirect is refused when it would resend a body, or when the
+  next method is not GET or HEAD (client.py:258–268).
+- Caller headers are sent only until the chain first leaves the caller's
+  origin, and are never sent again, even if the chain returns
+  (`send_caller_headers`, client.py:226).
+- Content headers are dropped when the body is dropped (client.py:276).
+- A 303 preserves HEAD.
+- Profile and caller headers share one validator (`validate_public_headers`,
+  credentials.py:92). It rejects credential fields, invalid field syntax and
+  the framing fields `Host`, `Content-Length`, `Transfer-Encoding` and
+  `Connection`.
+
+These follow RFC 9110 §15.4 [RFC9110]. When following a redirect, a user agent
+should consider removing header fields not generated by the implementation,
+with particular care for credentials. If the method changes to GET or HEAD, it
+should remove content-specific fields such as `Content-Type` and
+`Content-Encoding`. The method rewrite rules come from RFC 9110 §15.4.2–15.4.4:
+- 301 and 302 may change POST to GET;
+- 303 changes any method except HEAD to GET.
+
+The Fetch standard's redirect algorithm makes the same exception for HEAD and
+removes the same request-body headers [fetch-redirect].
+
+"Origin" here means scheme, host and port, as in RFC 6454 [RFC6454]. This
+matters because curl's history shows that host-only comparison leaks
+credentials:
+- CVE-2018-1000007 [curl-cve-2018] leaked custom `Authorization` headers to a
+  redirected host.
+- CVE-2022-27776 [curl-cve-2022] leaked credentials to the same host on a
+  different port or protocol.
+- requests had the equivalent https-to-http bug, CVE-2018-18074 [req-cve].
+
+**Modified: cross-origin POST-to-GET stays allowed.** The handoff proposed
+refusing every cross-origin redirect that started as a submission, including
+303, 301 and 302, where the method becomes GET. This implementation allows
+them, because the specific risk in H1 is gone once:
+- the body is discarded;
+- content headers are removed;
+- caller headers are dropped;
+- profile headers are validated as non-secret.
+
+The new origin learns only that some request was redirected to it, through a
+GET with public headers. It does not see the request body or the caller's
+headers.
+
+The redirect target itself may still carry data in its query string. That
+URL was chosen by the first origin, not by the caller, so the caller is not
+the one disclosing it.
+
+The pattern of POST followed by 303 to another host is the standard
+Post/Redirect/Get flow. It is plausible for search and export endpoints the
+project will use. Blocking it by default would push adapters to request an
+exemption. Under *economy of mechanism*, a rule that rarely needs exceptions
+is preferable. Browsers follow these redirects; the stricter rule kept here
+is that, unlike browsers, 307 and 308 are never replayed to a new origin.
+
+> **Withdrawn after review:** the next paragraph's argument was wrong. The
+> validator rejects known credential names but cannot tell whether a custom
+> field is secret. The auditor showed a profile's `X-Context` and
+> `Content-Type` reaching the new origin. The handoff's allowlist is now
+> adopted. See [revision](#revision-after-review), item 3.
+
+**Modified: profile headers continue across origins.** The handoff proposed
+reducing cross-origin headers to `Accept` and `Accept-Language`. Here the
+profile's headers continue instead. Profiles are now validated as public, and
+they define how the client presents itself. Removing, for example, the
+`chrome` profile's `Accept-Language` midway through a chain would create an
+unusual request fingerprint, which works against the project's goal of
+resembling a browser ([network requirements](decisions.md#network-privacy-and-performance)).
+Profile headers are configuration, not per-request data. The private data
+that H1 is about is in caller headers and bodies, and those are dropped.
+
+## Adopted in part (next step, not yet implemented)
+
+### H2: credentials can be invoked by any source
+
+The finding is valid, and it is a confused-deputy problem [Hardy88]. A
+retrieval source holds no authority of its own, but through a redirect it can
+make the transport use another origin's credential. Exact-origin binding stops
+a key from reaching the wrong *host*. It does not stop the wrong *caller* from
+spending it.
+
+**Planned:**
+- Bind each credential to a source as well as an origin.
+- Attach a credential only while the hop's origin equals the request's
+  initial origin, and stop attaching it permanently after any origin change.
+  This is the handoff's "never automatically look up the next origin's key".
+- Make preflight and unbound sources anonymous by construction.
+
+This closes the attack path the audit demonstrated with the smallest change
+to `CredentialStore`.
+
+**Deferred:**
+- Grants keyed by *operation* as well as source.
+- Separate cookie sessions for authenticated and anonymous use under the same
+  source.
+- Scoped handles for untrusted callers.
+
+The reasons for deferring:
+- **No consumer.** No adapter exists, and no credential is configured. The
+  operation names, and whether any provider mixes authenticated and anonymous
+  calls under one source, are unknown. Designing the grant scheme now would
+  mean guessing at both.
+- **Source binding gives least privilege at the granularity that exists
+  today.** One adapter equals one source. Operation grants can be added once
+  a real adapter needs finer separation.
+- **Untrusted callers are outside the current threat model.** The audit
+  assumed "trusted application code and configuration". Source labels are set
+  by adapter code, not taken from fetched content. Scoped handles matter if
+  plugins or LLM-generated code call the transport, and should be designed
+  then.
+
+The hold on live authenticated integrations stays in place until source
+binding is in.
+
+## Deferred
+
+### H3: private-destination filtering before DNS
+
+The finding is valid. Its proxy-route part cannot be fixed in the client.
+With `socks5h://` or an HTTP proxy, the proxy resolves the name and chooses
+the address. That is the purpose of the project's proxy-side DNS requirement
+([network requirements](decisions.md#network-privacy-and-performance)), so the
+client never sees the address. The control has to sit where the address is
+chosen. That is the OWASP recommendation for SSRF (CWE-918) [OWASP-SSRF]: an
+egress filter or a filtering proxy that the operator controls. The audit
+reached the same conclusion.
+
+What this means here:
+- **The risk is smaller in the current deployment.** On a proxy route, a
+  "private" address means private to the proxy's network, not the operator's
+  LAN. With a commercial or remote proxy, the operator's own internal services
+  cannot be reached that way. The audit's "high" rating is right for a future
+  server deployment, where the transport would run inside a network worth
+  attacking.
+- **The direct route is the realistic local exposure,** for example an
+  untrusted link whose name resolves to the operator's router. The direct
+  route is not used in v1 (proxies only, decided 2026-12-11). It already
+  requires an explicit `allow_direct`.
+- **libcurl options for later direct-route work are available.** These were
+  confirmed exposed in the installed curl_cffi:
+  - `CURLOPT_PREREQFUNCTION` [curl-prereq] runs after the connection is made
+    and before the request is sent. It receives the connected peer address and
+    can abort, so the address checked is the address used, with no window
+    between lookup and connect.
+  - `CURLOPT_RESOLVE` [curl-resolve] pins a resolved address while keeping the
+    original hostname for TLS. This is the handoff's "bind the connection to
+    approved addresses".
+
+  The PREREQFUNCTION approach is simpler, because it avoids resolving names
+  separately under the deadline. Neither is implemented. Whether curl_cffi's
+  callback bridge supports PREREQFUNCTION has not been tested.
+
+> **Revised after review:** two claims in this section are withdrawn.
+> PREREQFUNCTION runs after the connection *and the TLS handshake*, so the
+> internal service has already been contacted. It does not close the gap.
+> The argument that the risk is lower for a client deployment is also
+> withdrawn: a local proxy can share the operator's network, and an explicit
+> direct route is permitted. H3 stays open at high. See
+> [revision](#revision-after-review), item 7.
+
+**Planned now:** record the filtering proxy as a deployment requirement in
+`decisions.md`. Keep the hold on unrestricted URL retrieval. Add per-adapter
+origin allowlists when fixed-API adapters arrive, so they never depend on
+address filtering.
+
+> **Revised after review:** the filtering-proxy requirement was already
+> recorded in `decisions.md` when this was written.
+
+## Not adopted
+
+- **Expiring idle sessions and pacing records.** These are real for
+  long-running workers. The current runs are short, client-side jobs, so this
+  waits for the job runner.
+- **Isolating DNS caches and connection pools across policy changes.** Policy
+  cannot change on a live `Transport`: the dataclass is frozen and validated
+  at construction, and each session owns its own curl handle. A new policy
+  means a new `Transport`. No change was needed.
+
+  > **Revised after review:** this was wrong. A frozen policy object did not
+  > stop `transport.policy` from being reassigned, and the auditor did so
+  > without error. `policy` and `ca_bundle` are now read-only properties.
+  > See [revision](#revision-after-review), item 4.
+
+## Questions for the auditor
+
+1. **H1 POST-to-GET.** Is a cross-origin 303 or 302 after a POST safe enough
+   with the body, content headers and caller headers removed? Or is there an
+   exposure this reasoning misses, for example from the method change alone?
+2. **H1 profile headers.** Is carrying validated profile headers across
+   origins acceptable, given that profiles can no longer hold credentials?
+3. **M1 pacing.** Is holding the concurrency slot during the pacing sleep an
+   acceptable trade-off? Would you prefer a design that releases the slot and
+   keeps exact pacing, for example per-origin queues?
+4. **H2 scope.** Does source binding plus initial-origin-only attachment
+   close the confused-deputy path you demonstrated, before operation grants
+   exist?
+5. **H3 rating.** Do you agree it is medium for a client-side, proxy-only
+   deployment, and high once a server deployment is designed?
+6. **M2 chain budget.** Is there an attack the per-hop limit times
+   `max_redirects` does not bound?
+
+## Revision after review
+
+Added 2026-12-12 in reply to the
+[review of this response](transport-audit-response-review.md). The text above
+is kept as it was reviewed, with dated notes where the review disproved it.
+This section lists each correction and question, what changed, and the
+tests that cover it.
+
+All 89 tests pass. Each fix was mutation-tested: it was removed in a scratch
+copy of the code, and its tests failed. The round-one code was never
+committed, so these tests could not be replayed against it. Line numbers
+refer to the working tree at the time of writing.
+
+### Corrections
+
+1. **CA fallback (accepted).** `default_ca_bundle()` (policy.py:83) now uses
+   only OpenSSL's compiled-in `openssl_cafile`, or else certifi's packaged
+   bundle. It never uses `cafile`, which follows `SSL_CERT_FILE`.
+
+   The effective trust source is the file chosen this way, or an explicit
+   `ca_bundle`. It is passed as `verify` to every session and request, which
+   makes curl_cffi set `CAINFO` and `PROXY_CAINFO` and skip its own default
+   (`curl.py` `_ensure_cacert`, with `_is_cert_set` set at line 525). The
+   docstring now says this, not "no lookups".
+
+   Not checked: whether the libcurl build has a compiled-in `CAPATH` that
+   adds trust roots.
+
+   Tests:
+   - `test_default_ca_never_follows_environment` reproduces the auditor's
+     case: compiled file absent, `SSL_CERT_FILE` set.
+   - `test_default_ca_uses_compiled_file_when_present`.
+
+2. **`sent` covered only one hop (accepted, and widened).** `sent` is now an
+   attribute of every `TransportError`, not just `DeadlineExceeded`. It is
+   True when any earlier hop of the request was sent (client.py:365). For
+   the failing hop it is set conservatively (client.py:421): it is False
+   only for libcurl failures that occur before the request is written (codes
+   1, 5, 6, 7, 35, 60 and 97). The `errors.py` docstring says the flag is
+   advisory and must not be the only basis for resubmitting.
+
+   Tests:
+   - `test_sent_reports_an_earlier_dispatched_hop`: the auditor's case of a
+     POST, a 303 to the same site, then a deadline refusal.
+   - `test_sent_after_refused_cross_origin_replay`.
+   - `test_not_sent_when_nothing_was_dispatched`.
+   - `test_sent_when_failure_follows_dispatch`.
+   - An assertion added to `test_inactivity_timeout_is_not_a_deadline`.
+
+   **Not adopted: a final deadline check after a successful response.**
+   libcurl's `TIMEOUT_MS` already bounds each hop by the remaining deadline.
+   A response that completes has met it, to within libcurl's millisecond
+   granularity. Reporting a completed POST as a failure would invite the
+   unsafe resubmission this flag exists to prevent.
+
+3. **H1 profile headers (accepted; my modification withdrawn).** After a
+   redirect leaves the caller's origin, a profile sends only:
+   - the headers in `DEFAULT_FORWARDED_HEADERS`, which are `Accept` and
+     `Accept-Language` (profiles.py:20);
+   - any headers it explicitly approves in `forward_headers` (profiles.py:40),
+     which must name headers the profile declares.
+
+   Once any redirect drops the body, body headers are removed from every
+   layer, including the profile's (client.py:297). The removed set is
+   `ENTITY_HEADERS` (client.py:56), which now also includes `Digest`,
+   `Last-Modified` and `Content-Length`, following RFC 9110 §15.4.
+
+   The `chrome` profile's headers generated by curl-impersonate, such as
+   `sec-ch-ua`, are part of the fingerprint and still follow the redirect. A
+   test confirms this.
+
+   Tests:
+   - `test_body_headers_removed_from_every_layer_when_body_dropped`, the
+     auditor's case.
+   - `test_profile_fields_cross_origins_only_when_approved`.
+   - `test_same_origin_rewrite_also_drops_profile_body_headers`.
+   - `test_builtin_chrome_profile_keeps_its_headers_across_origins`.
+   - `test_forward_headers_must_be_declared`.
+
+   The destination's stored `Authorization`, observed on the redirected hop
+   and in preflight, is H2. It is still open and unchanged.
+
+4. **Policy replacement (accepted).** `Transport.policy` and
+   `Transport.ca_bundle` are read-only properties (client.py:139). The class
+   docstring says that changing policy requires a new `Transport`. This is a
+   guard against accidental reassignment, not a security boundary: Python
+   code can still set `_policy`.
+
+   Test: `test_policy_and_ca_bundle_cannot_be_replaced`.
+
+5. **Smaller corrections (accepted).**
+   - `validate()` parses the proxy URL under a guard before reading its
+     scheme (policy.py:135), and `Route.proxy_scheme` no longer raises.
+     Test: `test_malformed_proxy_host_is_a_policy_violation`, with the
+     auditor's bracketed host.
+   - The claims about "no configured credentials" and the filtering-proxy
+     requirement are annotated above.
+   - Profile identity is per source and name, as the auditor says. The
+     `decisions.md` wording matches.
+
+### Answers to the auditor's answers
+
+6. **Pacing (accepted).** A per-origin lock (ratelimit.py:50) is held from
+   the pacing check through the wait. The next permitted start is computed
+   from the clock *after* the wait (ratelimit.py:76). An overrunning sleep
+   now delays later requests instead of letting them start together.
+   Holding the concurrency slot during the wait is kept, as the auditor
+   allowed, and the throughput cost is documented.
+
+   Tests:
+   - `test_spacing_is_measured_from_actual_admission`: the auditor's 1 s
+     interval with 1 s overruns. Admissions were 0, 2, 2; they are now
+     spaced at least 1 s apart.
+   - `test_concurrent_admissions_are_spaced`, with three threads.
+
+7. **H3 (accepted).** H3 stays open and rated high. The PREREQFUNCTION
+   proposal is withdrawn, because that callback runs after the connection
+   and TLS handshake. For a future direct-route control, the candidate is
+   `CURLOPT_OPENSOCKETFUNCTION` [curl-opensocket]. It receives the resolved
+   address before `connect()`, and returning `CURL_SOCKET_BAD` refuses the
+   connection. curl_cffi exposes the option constant. Whether its callback
+   bridge supports it is untested. Origin allowlists remain only an adapter
+   convenience, not address verification.
+
+8. **M2 chain bound (accepted).** It is documented as
+   `(max_redirects + 1) × limit`, which is 1,200 MiB of accepted decoded
+   body data at the defaults. That figure excludes copies, headers,
+   concurrent requests and processing. A chain budget stays optional, and
+   will be reconsidered when retrieval memory goals are set.
+
+9. **H1 POST-to-GET and H2.** As the auditor says, a cross-origin
+   POST-to-GET is acceptable only once ambient authority is controlled. That
+   means stored credentials (H2), destination cookies, and data in the
+   target URL. H2's planned fix (source binding, credentials attached only
+   while on the request's initial origin, anonymous preflight) is not yet
+   implemented. The holds on live authenticated integrations and
+   unrestricted retrieval remain.
+
+## Revision after second review
+
+Added 2026-12-12 in reply to the
+[re-review](transport-audit-revision-review.md). Earlier sections are kept
+as reviewed. Every item below is **fixed, pending independent re-review**,
+unless it is marked deferred.
+
+**Method.** For each finding:
+1. The claim was reproduced or checked against the current code.
+2. A regression test was written and run *before* the fix. The new tests
+   gave 20 failures and 6 errors on the unfixed code; the errors were calls
+   to APIs the fixes add.
+3. The fix was applied, and the full suite was run.
+4. Each fix was mutation-tested: removed in a scratch copy of the code to
+   confirm that its test fails.
+
+Results: **111 tests pass** (previously 89), and `git diff --check` is clean.
+Only loopback fixtures, synthetic values and mocked backend errors were
+used. Line numbers refer to the working tree when this was written.
+
+### A. `sent=False` after a delivered POST (finding 1): accepted
+
+**Evidence.** The auditor's case reproduced. A loopback server read the
+whole POST body (`abcd`), then replied without an HTTP status line. libcurl
+returned code 1 with `REQUEST_SIZE` = 141, and the transport reported
+`PolicyViolation` with `sent=False`.
+
+A probe of libcurl's `REQUEST_SIZE` (bytes of request issued, which
+curl_cffi attaches to the exception's response) gave:
+
+```
+case                              code  REQUEST_SIZE
+non-HTTP reply after POST read       1  141
+connection refused                   7  0
+SOCKS proxy refused                  7  0
+SOCKS host unreachable              97  0
+name resolution failure             28  0
+stall after request written         28  86
+```
+
+So the old code list was wrong in both directions. Code 1 was reported
+unsent after delivery. A resolution failure that surfaced as code 28 was
+reported sent when nothing had been written. That second error was
+conservative, so it was not unsafe.
+
+**Change** (client.py:91–110, 473, 488).
+- `sent=False` now requires two pieces of evidence:
+  - a code for a failure before the request is written (5, 6, 7, 35, 60 or
+    97);
+  - `REQUEST_SIZE == 0` for the transfer.
+- A missing or non-integer size counts as sent.
+- Code 1 is removed from the set and now maps to `UpstreamError`, not
+  `PolicyViolation`. Schemes are checked before libcurl runs, so code 1
+  cannot be a local policy refusal.
+- Code 28 with zero bytes stays conservatively sent. A timeout code alone
+  does not identify the phase it happened in.
+
+**Tests:**
+- `test_code_1_after_post_was_received_reports_sent` (loopback).
+- `test_refused_connection_after_earlier_success_is_unsent`, which shows the
+  size describes this transfer, not the handle's history.
+- `DeliveryClassificationTests` (mocked errors):
+  - `test_proven_unsent`;
+  - `test_bytes_written_means_sent_whatever_the_code`;
+  - `test_missing_evidence_means_sent`;
+  - `test_ambiguous_codes_mean_sent`.
+- Existing: `test_not_sent_when_nothing_was_dispatched`.
+
+### A2. libcurl silently re-sent a POST (new finding): accepted, needs re-review
+
+**Evidence.** This is not in any review, and was found while testing
+whether `REQUEST_SIZE` survives libcurl's internal retries. A loopback
+server answered a GET on a keep-alive connection, then read a POST on the
+same connection and closed it without replying. libcurl reconnected and
+sent the POST again. The server recorded `order-1` twice, and the caller
+saw one success. `REQUEST_SIZE` was 290, covering both attempts. The
+statement in `decisions.md` that "the transport makes no retries" was
+therefore false.
+
+**Change** (client.py:74, 451). Every method except GET, HEAD and OPTIONS
+sets libcurl's `FRESH_CONNECT` for that request. A new connection is opened,
+so libcurl has no reused connection to retry on. For the three safe methods
+the reconnect is kept, and documented in `errors.py`.
+
+The option is set on curl_cffi's per-thread handle (`Session.curl`) just
+before each request. This relies on two internals of curl_cffi 0.17.1:
+- non-streaming requests use that handle;
+- `set_curl_options` does not reset `FRESH_CONNECT`.
+
+Streaming requests use a duplicated handle and are not used by the
+transport. Re-check this if curl_cffi is upgraded.
+
+**Cost.** One extra TCP and TLS handshake per non-idempotent request. The
+connection fingerprint may also differ from a browser's for POSTs.
+
+**Tests:**
+- `test_libcurl_does_not_silently_resend_a_post`: exactly one POST
+  delivered.
+- `test_safe_method_on_dead_reused_connection_may_reconnect`: documents
+  the behaviour kept for safe methods.
+
+**Re-review.** Whether HTTP/2 connections, which the `chrome` profile may
+negotiate with real servers, follow the same retry path was not tested.
+The local fixtures speak HTTP/1.1 only.
+
+### B. Delivery state lost through preflight and event sinks (finding 2): accepted
+
+**Evidence.** Reproduced by tests:
+- A preflight rejected by its predicate after a 200 reported `sent=False`.
+- Wrapping a `ResponseTooLarge` (sent) in `RouteUnavailable` reset the
+  flag.
+- An event sink that raised during a POST's response event replaced the
+  request's outcome.
+
+**Change.**
+- Preflight copies `sent` when it wraps an error (client.py:206) and sets it
+  True when a response arrived but failed the predicate (client.py:210).
+- `_emit` (client.py:220) catches any exception from the sink, so it can no
+  longer mask the primary error, its delivery state or a successful result.
+  The failure is reported as a `RuntimeWarning` that names only the
+  exception type.
+
+**Alternative considered.** Letting sink errors propagate, chained to the
+primary error. Rejected, because the transport would then lose the result
+of a completed request.
+
+**Tests:**
+- `test_preflight_rejection_after_response_reports_sent`.
+- `test_preflight_wrapping_preserves_sent`, which also checks that an
+  unreachable target stays unsent.
+- `test_event_sink_failure_does_not_mask_delivery_or_result`.
+- `test_event_sink_failure_does_not_replace_primary_error`.
+
+**Limitation.** Exceptions such as `KeyboardInterrupt` are not caught.
+
+### C. Credential body headers after a rewrite (finding 3): accepted
+
+**Evidence.** Reproduced. A credential holding `Content-Type` and `Digest`
+sent both on the empty GET after a same-origin POST → 303.
+
+**Change** (client.py:340). The body-header filter now runs on the fully
+merged headers (profile, caller and credential), after credentials are
+added.
+
+**Not adopted: rejecting body headers in `Credential`.** Filtering covers
+all layers in one place. Rejecting them would also refuse unusual but
+legitimate same-origin signed requests.
+
+**Tests:**
+- `test_credential_body_headers_removed_after_rewrite`, which also checks
+  that `Authorization` is kept.
+- `test_approved_profile_body_header_removed_after_rewrite_on_later_hops`:
+  an approved `Digest` through A → 303 → B → A.
+
+This is separate from H2. The stored `Authorization` still goes to its
+origin on redirected hops.
+
+### D. Rate limiter (finding 4): accepted, part deferred
+
+**Evidence.** The auditor's case reproduced. Admissions at 0, 2, 4 and 6;
+with deadline 7.5, the next admission yielded at 8 and recorded 9.
+
+**Changes** (ratelimit.py):
+- **Deadline after the wait.** After the wait, the deadline is rechecked
+  before anything is recorded or yielded (line 124). A refused turn
+  consumes nothing.
+- **Bounded per-site state.** Per-site state (lock, user count, next start)
+  is evicted when no thread holds or waits for it and its interval has
+  expired. Eviction runs when more than `SWEEP_ABOVE` (64) origins are
+  tracked (lines 48, 80, 94). The user count is guarded by the registry
+  lock, so a holder or waiter is never evicted. An unexpired interval is
+  kept, so pacing is preserved.
+- **One clock.** `Transport` now refuses a limiter whose clock is not
+  `time.monotonic` (client.py:155). Deadlines and libcurl timeouts run on
+  real monotonic time. The clock is exposed as `RateLimiter.clock`.
+- **Concurrency test.** Thread joins are bounded, and the test asserts
+  three admissions.
+
+**Lock review.** I agree with the auditor's analysis; no lock cycle
+exists. The order is permit → registry (brief, never held while waiting) →
+origin lock. Every acquisition has a matching `finally`.
+
+**Deferred: holding the concurrency permit while waiting for pacing.** This
+can delay unrelated sources. Releasing it during the wait needs
+re-acquisition with deadline handling and per-origin queuing. The current
+workload (paced study discovery on one machine) does not need that
+throughput, and the trade-off is documented in the class docstring.
+
+**Deferred: a timeout on the registry mutex.** It is held only for dict
+operations and O(n) sweeps, never for waiting.
+
+**Tests:**
+- `test_admission_refused_when_sleep_overruns_the_deadline`.
+- `test_idle_origin_state_is_evicted`: 1,000 origins leave at most 65.
+- `test_unexpired_intervals_are_not_evicted`.
+- `test_held_or_awaited_origin_is_not_evicted`: white-box, with the interval
+  already expired so only the user count protects the state. A first,
+  black-box version did not catch the removal of the user-count check,
+  because the waiter's unexpired interval protected it anyway. It was
+  replaced, and the black-box scenario was kept as
+  `test_waiter_on_busy_origin_is_admitted_after_sweeps`.
+- `test_transport_requires_monotonic_limiter_clock`.
+- `test_concurrent_admissions_are_spaced` (strengthened).
+
+### E. Profile identity with case-duplicate names (finding 5): accepted
+
+**Evidence.** Confirmed by inspection and by test. A mapping with both
+`Accept` and `accept` was accepted. Equality ignored order, while merging
+kept the last value.
+
+**Change** (credentials.py:81). The shared header validator refuses names
+that differ only in case. It applies to caller, profile and credential
+headers. With duplicates impossible, equal profile mappings send the same
+headers.
+
+Profiles that differ only in name case (`Accept` vs `accept` with the same
+value) still compare unequal. Reusing a name for them is refused as a
+redefinition, which is conservative and harmless.
+
+**Test:** `test_duplicate_case_insensitive_names_are_refused`.
+
+### F. What the deadline guarantees (finding 6): accepted
+
+**Evidence.** Reproduced. With a 0.2 s deadline and an event sink that
+sleeps 0.3 s, the request returned success after about 0.5 s.
+
+**Change.**
+- The `TransportPolicy.deadline` comment (policy.py) now states what is
+  bounded: dispatch of each hop, and each hop's libcurl transfer limited to
+  the time remaining. It also states what is not: Python-side processing,
+  event callbacks and the final copy.
+- `Response.late` (client.py:127, 406) records late completion. The
+  completed result is still returned, because an exception could not undo a
+  delivered submission and would invite a retry.
+
+**Test:** `test_late_completion_is_kept_and_marked`.
+
+### Status of the other rows
+
+- **H2 and H3 remain open and unchanged.** H3 is rated high. The holds on
+  live authenticated integrations and unrestricted URL retrieval remain.
+- **M2, M3, ports, CA env and policy:** confirmed by the re-review. No
+  change.
+
+### For independent re-review
+
+1. **The `REQUEST_SIZE` evidence rule (A).** Is zero bytes plus a
+   pre-request code sufficient? Are there paths (HTTP/2, proxy CONNECT,
+   TLS early data) where request bytes can reach the server while
+   `REQUEST_SIZE` stays 0?
+2. **The `FRESH_CONNECT` fix (A2).** Its reliance on curl_cffi internals,
+   and whether keeping libcurl's reconnect for GET, HEAD and OPTIONS is
+   acceptable.
+3. **Event-sink failures (B).** Swallowing them with a warning.
+4. **Eviction correctness under concurrency (D),** in
+   `ratelimit.py` `_join`, `_leave` and `_sweep`.
+5. **The test fixture.** `ScriptedServer` in `tests/transport/servers.py`
+   now handles each connection on its own thread. The single-threaded
+   version deadlocked on keep-alive.
+
+## Revision after third review
+
+Added 2026-12-12 in reply to the
+[third review](transport-audit-third-review.md). Earlier sections are kept
+as reviewed. New corrections are **fixed, pending independent re-review**.
+Nothing is described as resolved merely because its documentation was
+narrowed.
+
+**Method.** For each finding:
+1. The claim was reproduced independently.
+2. A regression test was written and run before the fix. The 12 failures
+   were for the intended reasons: a `RuntimeWarning` escaping under
+   warnings-as-errors, an `OSError` from the warning hook, exceptions from
+   predicates, `False` and an unpopulated response accepted as evidence,
+   and absent APIs.
+3. The fix was applied.
+4. Each fix was mutation-tested: removed in a scratch copy of the code. All
+   9 mutations were caught.
+5. The timing- and concurrency-sensitive tests (43 per run) were repeated
+   10 times, with no failures.
+
+Results: **126 tests pass** (previously 111), and `git diff --check` is
+clean. Only loopback fixtures, a temporary self-signed certificate and
+synthetic bytes were used. There was no external traffic and no real
+credentials. No dependency was added: the HTTP/2 fixture is about 120
+lines of frame handling in `tests/transport/servers.py`.
+
+### 1. HTTP/2 retransmission despite FRESH_CONNECT (A2): accepted
+
+**Reproduction.** `H2Server` (servers.py:473) negotiates `h2` by ALPN,
+reads each stream's DATA through END_STREAM and records it. It answers the
+first stream with RST_STREAM REFUSED_STREAM, either keeping or closing the
+connection, and answers later streams with 200. Through the transport,
+with both the `api` and `chrome` profiles and both modes:
+- the server recorded the 4-byte body twice, on connections 0 and 1;
+- the caller received one 200.
+
+The `api` profile negotiates HTTP/2 as well, so this is not specific to
+impersonation.
+
+**Protocol semantics.** RFC 9113 §8.7 says REFUSED_STREAM means the stream
+was closed before any processing, and that requests on it can safely be
+retried. libcurl's behaviour therefore conforms. It is **repeated
+transmission, not duplicate processing**, provided the server honours the
+code. The fixture recorded bytes and executed nothing.
+
+**Backend.** The bundled library contains libcurl's general retry routine
+(`Curl_retry_request`, and the strings "Connection died, retrying a fresh
+connect (retry count: %d)" and "tried %d times before giving up"). No
+option to disable it was found. From recollection of libcurl's source, not
+re-checked against 8.23, it retries in two cases:
+1. a reused connection that returned no response bytes;
+2. a refused HTTP/2 or HTTP/3 stream.
+
+`FRESH_CONNECT` removes only case 1. It never gave a broader guarantee, and
+the earlier wording in `errors.py` claiming that it did was wrong.
+
+**What the application needs.** The consequential submissions are billed
+provider calls, such as annotator LLM requests. What matters is protection
+against duplicate *processing*, meaning double charges or double effects.
+Single transmission is neither necessary nor sufficient for that:
+- **Not necessary:** a conforming server does not process a refused stream.
+- **Not sufficient:** an ambiguous failure (`sent=True` with no response)
+  leaves the workflow unable to tell whether a retry would duplicate the
+  request.
+
+Duplicate protection therefore needs provider idempotency, where a provider
+supports it, or reconciliation against the provider's usage records. The
+SQLite budget prototype already reconciles charges after a restart.
+Re-sending the same body to the same origin discloses nothing new.
+
+**What can be enforced.** Observed with curl_cffi 0.17.1 and libcurl
+8.23.0-IMPERSONATE: forcing HTTP/1.1 on a single request works, including
+with Chrome impersonation, which I expected might override it. The server
+negotiated `http/1.1`.
+
+**Change** (client.py:78, 129, 337, 521, 539). This is an opt-in,
+`request(..., single_attempt=True)`. On every hop it sets `FRESH_CONNECT`
+and forces HTTP/1.1, which removes both observed retransmission paths. The
+default is unchanged: HTTP/2 stays available and the fingerprint is
+unaffected.
+
+The docstrings in `errors.py` and `request()` now describe both libcurl
+paths and state that nothing provides exactly-once processing. The
+HTTP/1.1 keep-alive fix, a fresh connection for every method except GET,
+HEAD and OPTIONS, is unchanged.
+
+**Tests:**
+- `test_http2_refused_stream_is_retransmitted_by_libcurl`: characterizes
+  the default (two transmissions, one 200) for both profiles and both
+  modes.
+- `test_single_attempt_transmits_once_despite_refused_stream`: one
+  transmission over HTTP/1.1 and `sent=True`, for both profiles.
+- `test_single_attempt_disables_reconnect_for_safe_methods`: a GET on a
+  dead reused connection is not resent.
+
+**Alternatives rejected:**
+- *Disabling HTTP/2 globally.* It would change the `chrome` fingerprint for
+  every request, and the review asked that it not be done without a
+  decision. It is now available per request instead.
+- *HTTP/1.1 for all POSTs by default.* This is an operator decision; see
+  below.
+- *Counting connections (`CURLINFO_NUM_CONNECTS`) to detect a resend.* A
+  connection count is not an attempt count.
+- *Patching libcurl.* That would mean leaving the pinned dependency.
+
+**Limitations:**
+- GOAWAY-triggered retries, HTTP/3, and `Expect: 100-continue` with a 417
+  response were not exercised.
+- `single_attempt` was verified only against these local fixtures.
+- With the `chrome` profile it changes the ALPN offer, so the TLS
+  fingerprint differs from the browser's.
+
+### 2. Event-sink failure under warnings-as-errors (B): accepted
+
+**Reproduction.** Under `simplefilter("error", RuntimeWarning)`, a raising
+sink caused both a successful POST and a `ResponseTooLarge` to surface as
+`RuntimeWarning`, chained to the sink's exception. A `showwarning` hook
+that raised `OSError` did the same.
+
+**Change** (client.py:191, 260). `_emit` now:
+- records only the exception's type name;
+- leaves the `except` block before warning, so no sink exception is chained;
+- counts the failure in `Transport.dropped_events`;
+- issues the `RuntimeWarning` inside its own guard, so a warning filter set
+  to "error" or a failing hook cannot change the outcome.
+
+`KeyboardInterrupt` and `SystemExit` still propagate.
+
+**Tests:**
+- `test_sink_failure_under_warnings_as_errors_keeps_success`.
+- `test_sink_failure_under_warnings_as_errors_keeps_primary_error`
+  (`sent=True` kept).
+- `test_failing_warning_hook_does_not_alter_outcome` (success and failure).
+- `test_sink_warning_names_only_the_exception_type`: no exception message
+  or query string in the warning.
+- `test_sink_process_control_exceptions_propagate`.
+
+**Limitation.** A sink that blocks still uses up the request's time budget.
+Events remain diagnostics, not a settlement ledger.
+
+### 3. Raising preflight predicate (B): accepted
+
+**Reproduction.** A predicate that raised `TransportError` after a 200
+escaped with `sent=False`. A `ValueError` also escaped preflight unwrapped.
+
+**Change** (client.py:243). After a response arrives, the status check and
+predicate run inside one guard. Any `Exception` becomes `RouteUnavailable`
+with `sent=True`, chained to the original. The message names only the
+exception type. Process-control exceptions propagate. Behaviour already
+confirmed by the auditor is unchanged: a False return, wrapping of
+transport errors, and an unsent unreachable target.
+
+**Tests:**
+- `test_preflight_predicate_raising_reports_delivered_failure`, for both
+  `TransportError` and `ValueError`, checking `sent` and `__cause__`.
+- `test_preflight_predicate_process_control_propagates`.
+- Existing: `test_preflight_rejection_after_response_reports_sent` and
+  `test_preflight_wrapping_preserves_sent`.
+
+### 4. Delivery evidence and the meaning of `sent` (A): accepted
+
+**Reproduction.** An HTTP proxy that answered CONNECT with 200 and then
+closed produced code 35, `REQUEST_SIZE` 0 and `sent=False`. The proxy
+recorded the destination host, and the destination received nothing. I
+agree with the auditor: under the corrected definition, False is right for
+the destination request, but proxy disclosure had already happened.
+
+**Definition** (now in errors.py). `sent` concerns the **destination
+application request** on any hop:
+- False requires positive evidence that libcurl wrote no byte of it;
+- True covers everything else, including ambiguous outcomes;
+- receipt is not processing;
+- proxy negotiation, which can reveal the destination authority, is
+  outside `sent`.
+
+**Changes to `_proven_unsent`** (client.py:107):
+- **Strict integer check** (`type(size) is int`), because `False == 0`.
+- **The response must be one curl_cffi populated.** In 0.17.1 the error
+  path parses the response with getinfo and then sets `response.request`.
+  A bare curl_cffi Response defaults `request_size` to 0, so without
+  `request` the zero was never measured.
+- Codes 5, 6, 7, 35, 60 and 97 are unchanged. Code 1 and code 28 stay
+  ambiguous, so they count as sent.
+
+**Setup normalization.** The `FRESH_CONNECT` call now runs in
+`_prepare_handle` (client.py:129, called at 521) inside its own `CurlError`
+guard. A failure becomes `UpstreamError`, with `sent=False` for that hop,
+since nothing was performed. `_run_chain` then marks it True if an earlier
+hop had been sent.
+
+**Tests:**
+- `test_proxy_negotiation_without_destination_request_is_unsent`, which
+  also asserts the proxy recorded the CONNECT.
+- `test_non_integer_zero_is_not_evidence`.
+- `test_unpopulated_response_is_not_evidence`.
+- `test_handle_setup_failure_is_a_transport_error`.
+- `test_handle_setup_failure_after_earlier_hop_reports_sent`.
+- The existing classification tests now use populated responses.
+- The code-1 test now also asserts `curl_code == 1`.
+
+**Limitations:**
+- TLS early data (0-RTT) was not exercised.
+- The `request` marker is a curl_cffi 0.17.1 internal. Recheck on upgrade.
+
+### 5. ScriptedServer fixture (finding 5): accepted
+
+**Changes** (servers.py:318, 362).
+- **Reading requests.** A buffered `_RequestReader` keeps surplus bytes for
+  the next request and marks a body cut short as `complete: False`.
+- **Replies decided per request.** `ScriptedServer` now takes a
+  `respond(request, earlier)` function, called for every request whichever
+  connection carries it. So "close after the first POST" applies on any
+  socket.
+- **Records.** Each request is recorded with connection index, arrival
+  sequence, method, path, body and completeness, and `connections` counts
+  accepts.
+- **Shutdown.** `close()` stops accepting, shuts every connection down and
+  joins every handler thread. It reports `leaked_threads`, which tests
+  assert is zero before reading the trace.
+
+**Rewritten tests:**
+- `test_code_1_after_post_was_received_reports_sent`: full body,
+  one connection.
+- `test_libcurl_does_not_silently_resend_a_post`: exact trace
+  `[(0, GET /warm), (1, POST /order, b"order-1")]` and two connections.
+  Removing the fresh-connection fix now fails this test, because the POST
+  is resent.
+- `test_safe_method_on_dead_reused_connection_may_reconnect`: the trace
+  shows reuse, `(0, GET /again)`, then the resend, `(1, GET /again)`.
+
+`HttpProxy` gained a `close-after-connect` mode, and the new `H2Server`
+uses the same shutdown pattern.
+
+### 6. Previously confirmed findings: preserved
+
+All earlier tests still pass: credential entity-header removal, limiter
+expiry and eviction, case-duplicate rejection, `Response.late`, CA
+isolation, the policy guard, size limits and `repr` redaction.
+
+**Interactions checked:**
+- `single_attempt` applies to every redirect hop.
+- `_emit` takes `Transport._lock` only to increment the counter, and is
+  never called while that lock is held.
+- The new preflight guard runs after the transport call, so wrapping
+  transport errors is unchanged.
+
+The limiter was not redesigned, as the review asked. Its deferred
+throughput and sweep-cost trade-offs remain documented.
+
+### Status
+
+H2 and H3 remain open, and the holds on authenticated live integrations
+and unrestricted URL retrieval remain.
+
+**Residual risks:**
+- Duplicate *processing* by a server that does not honour REFUSED_STREAM.
+  For default requests this needs provider idempotency or reconciliation.
+- Retransmission paths that were not exercised (GOAWAY, HTTP/3, 417).
+- Reliance on curl_cffi 0.17.1 internals: the per-thread handle, the error
+  response's `request` attribute, and `FRESH_CONNECT` not being reset.
+
+**Operator decisions:**
+1. Which calls must use `single_attempt`. The recommendation is every
+   billed or consequential POST on the `api` profile. Fingerprint matching
+   is not a goal there, and the cost is one extra connection setup per call.
+2. Whether `chrome`-profile submissions need `single_attempt`, given that
+   it changes the TLS fingerprint.
+3. Whether to require provider idempotency keys or reconciliation before
+   enabling consequential submissions. The recommendation is
+   reconciliation, extending the budget prototype, since idempotency
+   support differs by provider and was not verified.
+
+### For independent re-review
+
+1. `_proven_unsent` and its reliance on the populated-response marker.
+2. `single_attempt`: whether HTTP/1.1 on a fresh connection leaves any
+   libcurl retransmission path, such as `Expect` with 417, and its effect
+   on the fingerprint.
+3. The `_emit` guard: whether anything else in the warning path can escape.
+4. `H2Server` as a fixture: whether its frame handling is faithful enough
+   for the REFUSED_STREAM conclusion.
+5. The rewritten `ScriptedServer` and its traces.
+
+## References
+
+Project documents:
+- [Network privacy and performance](decisions.md#network-privacy-and-performance)
+- [Shared transport backend](decisions.md#shared-transport-backend)
+- [Transport security audit](transport-security-audit.md) and
+  [remediation status](transport-security-audit.md#remediation-status)
+- [Transport patch handoff](transport-patch-handoff.md)
+- [Review of this response](transport-audit-response-review.md)
+
+Standards and specifications:
+- [RFC9110] HTTP Semantics. §5.1, §5.5 (field syntax), §9.2.2 (idempotent
+  methods), §15.4 (redirection: header removal, content headers on a method
+  change), §15.4.2–15.4.4 and §15.4.8–15.4.9 (301, 302, 303, 307, 308).
+  <https://www.rfc-editor.org/rfc/rfc9110.html#section-15.4>
+- [RFC6454] The Web Origin Concept, §4 (origin of a URI).
+  <https://www.rfc-editor.org/rfc/rfc6454.html#section-4>
+- [fetch-redirect] WHATWG Fetch Standard, HTTP-redirect fetch.
+  <https://fetch.spec.whatwg.org/#http-redirect-fetch>
+
+libcurl documentation:
+- [curl-timeout] CURLOPT_TIMEOUT_MS. <https://curl.se/libcurl/c/CURLOPT_TIMEOUT_MS.html>
+- [curl-write] CURLOPT_WRITEFUNCTION. <https://curl.se/libcurl/c/CURLOPT_WRITEFUNCTION.html>
+- [curl-maxfilesize] CURLOPT_MAXFILESIZE_LARGE. <https://curl.se/libcurl/c/CURLOPT_MAXFILESIZE_LARGE.html>
+- [curl-prereq] CURLOPT_PREREQFUNCTION. <https://curl.se/libcurl/c/CURLOPT_PREREQFUNCTION.html>
+- [curl-resolve] CURLOPT_RESOLVE. <https://curl.se/libcurl/c/CURLOPT_RESOLVE.html>
+- [curl-opensocket] CURLOPT_OPENSOCKETFUNCTION. <https://curl.se/libcurl/c/CURLOPT_OPENSOCKETFUNCTION.html>
+- [RFC9113] HTTP/2, §8.7 (request reliability; REFUSED_STREAM).
+  <https://www.rfc-editor.org/rfc/rfc9113.html#section-8.7>
+
+Vulnerability precedents:
+- [curl-cve-2018] CVE-2018-1000007, HTTP authentication leak in redirects.
+  <https://curl.se/docs/CVE-2018-1000007.html>
+- [curl-cve-2022] CVE-2022-27776, auth/cookie leak on redirect.
+  <https://curl.se/docs/CVE-2022-27776.html>
+- [req-cve] CVE-2018-18074, requests sends Authorization after an https-to-http
+  redirect. <https://nvd.nist.gov/vuln/detail/CVE-2018-18074>
+
+Weakness classes and guidance:
+- [CWE-532] Insertion of Sensitive Information into Log File.
+  <https://cwe.mitre.org/data/definitions/532.html>
+- [OWASP-SSRF] OWASP Server-Side Request Forgery Prevention Cheat Sheet
+  (CWE-918).
+  <https://cheatsheetseries.owasp.org/cheatsheets/Server_Side_Request_Forgery_Prevention_Cheat_Sheet.html>
+
+Design principles:
+- [S&S] J. H. Saltzer and M. D. Schroeder, "The Protection of Information in
+  Computer Systems," *Proceedings of the IEEE* 63(9), 1975. Design principles:
+  economy of mechanism, fail-safe defaults, least privilege.
+- [Hardy88] N. Hardy, "The Confused Deputy (or why capabilities might have
+  been invented)," *ACM SIGOPS Operating Systems Review* 22(4), 1988.
+
+Python documentation:
+- [py-dataclasses] `dataclasses.field(repr=...)`.
+  <https://docs.python.org/3/library/dataclasses.html#dataclasses.field>
+- [py-urlsplit] `urllib.parse.urlsplit` (`port` raises ValueError).
+  <https://docs.python.org/3/library/urllib.parse.html#urllib.parse.urlsplit>

@@ -782,19 +782,101 @@ The implementation is in `src/sciencebot/transport/`:
   hop against the policy before sending: allowed schemes, no https-to-http
   downgrade, no embedded credentials, no private or local destinations.
   libcurl is also limited to http and https.
-- Credentials are bound to exact origins and attached per hop. Callers
-  cannot pass credential headers such as `Authorization` or `Cookie`
-  directly.
-- TLS certificate validation is always on.
+- A redirect to another origin never re-sends a body: a cross-origin 307 or
+  308 with a body, or a cross-origin redirect of any method other than GET
+  or HEAD, is refused. 301/302 (for POST) and 303 become GET and drop the
+  body; 303 keeps HEAD. Once a body is dropped, body headers (`Content-*`,
+  `Digest`, `Last-Modified`) are removed after all header layers (profile,
+  caller and credential) are merged. Once a
+  chain leaves the caller's origin, the caller's headers are not sent again.
+  Of the profile's headers, only `Accept`, `Accept-Language` and any named
+  in the profile's `forward_headers` continue. Header validation can reject
+  known credential names but cannot tell that a custom field is secret, so
+  forwarding needs explicit approval.
+- Credentials are bound to exact origins and attached per hop. Callers and
+  profiles cannot carry credential headers such as `Authorization` or
+  `Cookie`. Header names and values are syntax-checked (no CR/LF), names
+  that differ only in case are refused, and
+  `Host`, `Content-Length`, `Transfer-Encoding` and `Connection` are
+  reserved for the backend. Credentials are not yet scoped by source, so a
+  redirected hop or preflight can attach a stored credential for its origin
+  (audit H2, open).
+- TLS certificate validation is always on, against one CA file passed to
+  libcurl for every request: `ca_bundle` if set, otherwise OpenSSL's
+  compiled-in CA file, otherwise certifi's packaged bundle. Environment
+  variables (`REQUESTS_CA_BUNDLE`, `CURL_CA_BUNDLE`, `SSL_CERT_FILE`) are
+  never used to choose it.
 - Timeouts: a connect timeout; a read-inactivity timeout; and one overall
-  deadline across the whole redirect chain.
-- A response size limit enforced during transfer.
-- Per-origin pacing, a global concurrency bound, and a fail-closed preflight
-  check.
-- Sessions and cookies are isolated per source and profile.
+  deadline. The deadline guarantees that no hop is dispatched after it
+  expires (rate-limit waits included) and that each hop's libcurl transfer
+  is limited to the time remaining. It does not bound Python-side work such
+  as event callbacks or the final body copy. A request that completes late
+  is still returned, with `Response.late` set, because an error could not
+  undo a delivered submission. Time budgets must be finite and at least
+  1 ms, because libcurl reads a truncated 0 ms as "no limit".
+- Every transport error carries `sent`, which concerns the destination
+  application request on any hop. Proxy negotiation is not covered: a
+  proxy may have learned the destination even when `sent` is False. False
+  requires positive evidence: refusal before dispatch, or a resolve,
+  connect, proxy or TLS failure for which libcurl measured exactly zero
+  request bytes. Ambiguous outcomes are True. Receipt does not mean
+  processing. `sent` is advisory and must not be the only basis for
+  resubmitting a non-idempotent request.
+- Event sinks are best-effort diagnostics, not a ledger. A sink that raises
+  cannot change a request's outcome, even with warnings promoted to errors
+  or a failing warning hook. Such failures are counted in
+  `Transport.dropped_events` and warned about by exception type only.
+  Preflight predicates that raise fail closed with `sent=True`.
+- Size limits are enforced while data arrives, on decoded bytes, for every
+  hop including redirect bodies. A per-request `max_response_bytes` must be
+  a positive integer and can only lower the policy limit. A whole chain can
+  accept up to `(max_redirects + 1) × limit` (1,200 MiB at the defaults).
+- Per-origin pacing, measured between actual request admissions under a
+  per-origin lock, and a global concurrency bound. An admission whose wait
+  ends after the deadline is refused and consumes no turn. Idle per-origin
+  state with an expired interval is evicted. A request holds its
+  concurrency slot while it waits for its pacing interval, which keeps the
+  design simple at the cost of idle slots during long waits. A
+  `Transport`'s limiter must use `time.monotonic`.
+- The policy and CA file are fixed for a `Transport`'s lifetime (read-only
+  properties). To change them, create a new `Transport`.
+- A fail-closed preflight check. Its `expect` predicate is required, because a
+  200 alone proves reachability only.
+- Sessions and cookies are isolated per source and profile. Within a
+  source, a profile name identifies one definition, so redefining it is
+  refused.
+- Malformed URLs, ports (including port 0) and proxy URLs raise
+  `PolicyViolation`.
+- `repr()` of policies, routes, profiles and responses omits proxy URLs,
+  header values, response URLs and bodies.
+- Destination filtering checks IP literals and local names only. With
+  proxy-side DNS, a name that resolves to a private address cannot be
+  detected by the client (audit H3, open, high). Unrestricted URL retrieval
+  needs an operator-controlled filtering proxy. A direct-route control
+  would have to check the address before connecting; `PREREQFUNCTION` runs
+  too late.
 - Event records carry origins only, never paths, queries, headers, or
   bodies.
-- The transport makes no retries; the workflow owns retries.
+- The transport makes no retries; the workflow owns retries. libcurl
+  re-sends requests on its own in two observed cases, with no option to
+  disable either:
+  1. A reused keep-alive connection dies after the request was written.
+     Verified on loopback, where a POST was delivered twice. So every method
+     except GET, HEAD and OPTIONS uses a fresh connection (`FRESH_CONNECT`),
+     and the reconnect is kept for those three safe methods.
+  2. An HTTP/2 server refuses the stream with REFUSED_STREAM. Verified on
+     loopback for both profiles: the body is transmitted twice and the caller
+     sees one result. RFC 9113 §8.7 defines this as "not processed", so it is
+     repeated transmission, not duplicate processing at a conforming server.
+     It is kept by default to preserve HTTP/2 and the browser fingerprint.
+
+  `request(..., single_attempt=True)` uses a fresh connection and HTTP/1.1
+  on every hop, which removes both cases. With the `chrome` profile it
+  changes the TLS fingerprint (the ALPN offer). Nothing gives exactly-once
+  processing. Consequential submissions (billed or side-effecting) need
+  provider idempotency or reconciliation before they are enabled. **Open
+  operator decisions:** which calls must use `single_attempt`, and whether
+  to rely on reconciliation or on provider idempotency.
 - Profiles: `api` (no impersonation) and `chrome` (curl-impersonate
   `chrome146`).
 
