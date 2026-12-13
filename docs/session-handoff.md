@@ -210,9 +210,9 @@ read-only reconciliation. The local test baseline runs without credentials.
   - fixture errors that looked like disconnects;
   - documentation errors.
 
-  The uncommitted
-  [fifth revision](transport-audit-response.md#revision-after-fifth-review)
-  (162 tests pass, pending re-review) answers all of these:
+  The
+  [fifth revision](transport-audit-response.md#revision-after-fifth-review),
+  committed as `f342be7` (162 tests), answers all of these:
   - `single_attempt` is replaced by `refuse_replay`, `force_http1` and
     `follow_redirects`;
   - any request with a body uses a fresh connection;
@@ -228,10 +228,33 @@ read-only reconciliation. The local test baseline runs without credentials.
   assistant drafting error, not part of the operator's decision, and has
   been removed.
 
+  The [sixth review](transport-audit-sixth-review.md) gave partial
+  acceptance: the controls held for Boolean inputs and unchanged sessions.
+  It found that decision B was checked against a reassignable
+  `session.profile` and re-evaluated non-Boolean controls; that billed
+  retrieval advice treated `refuse_replay` and `follow_redirects` as
+  alternatives; that metaclass type-name hooks could lose `sent=True` in
+  preflight and escape the event sink; that async detection read instance
+  attributes; that fixture callback `OSError`s looked like disconnects; and
+  that the same-URL redirect test did not redirect to the same URL. The
+  [sixth revision](transport-audit-response.md#revision-after-sixth-review)
+  (187 tests pass, fixed pending independent re-review) addresses all of
+  these: read-only session identity with decision B checked against the
+  backend's impersonation target; exact-`bool` controls; constant preflight
+  messages and a metaclass-proof sink name; static async detection limited to
+  Python's own function, method and partial types; callback failures
+  surfaced as `FixtureError`; a real same-URL test; `Expect` reserved; and
+  corrected billing guidance. **Billed retrievals:** `refuse_replay=True`
+  and `follow_redirects=False` together; they still cannot guarantee one
+  HTTP/2 wire transmission.
+
   **Operator decisions A and C** (in `decisions.md`, "Shared transport
   backend") remain open before billed or consequential submissions; the
-  recommendations are there. H2 and H3 remain open, and the holds stay.
-  Next after re-review: source-bound credentials (H2).
+  recommendations are there and in the sixth revision. Their being open does
+  not block transport remediation. H2 (credential authorization) and H3
+  (resolved-address enforcement) remain open, and the holds on
+  authenticated live integrations and unrestricted retrieval stay. Next
+  after re-review: source-bound credentials (H2).
 - The [shared transport](decisions.md#shared-transport-backend) passed local
   acceptance tests for routes, proxy-side DNS, redirects, credential
   isolation, TLS validation, and fail-closed behavior. Before live

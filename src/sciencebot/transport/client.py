@@ -137,28 +137,86 @@ def _proven_unsent(exc: CurlError) -> bool:
     return type(size) is int and size == 0
 
 
+_ASYNC_CODE_FLAGS = inspect.CO_COROUTINE | inspect.CO_ASYNC_GENERATOR
+# Read through type's own descriptors, so a metaclass cannot intercept them.
+_TYPE_MRO = type.__dict__["__mro__"]
+_TYPE_DICT = type.__dict__["__dict__"]
+_TYPE_NAME = type.__dict__["__name__"]
+
+
+def _is_async_function(function: types.FunctionType) -> bool:
+    """For an object whose exact type is FunctionType: a data descriptor on
+    that type supplies __code__, and inspect reads only the function's own
+    attribute dictionary (for markcoroutinefunction)."""
+    return bool(function.__code__.co_flags & _ASYNC_CODE_FLAGS) or inspect.iscoroutinefunction(
+        function
+    )
+
+
+def _static_class_attribute(cls: type, name: str) -> Any:
+    """`name` from the class dictionaries along cls's MRO, without binding
+    descriptors or consulting metaclass hooks. None if absent."""
+    for entry in _TYPE_MRO.__get__(cls):
+        namespace = _TYPE_DICT.__get__(entry)
+        if name in namespace:
+            return namespace[name]
+    return None
+
+
 def _is_async_callable(target: Any) -> bool:
-    """Whether calling `target` returns a coroutine or async generator,
-    judged statically. Unwraps functools.partial; reads __call__ with
-    inspect.getattr_static so no application descriptor runs."""
-    while type(target) is functools.partial:
-        target = target.func
-    if inspect.iscoroutinefunction(target) or inspect.isasyncgenfunction(target):
-        return True
-    if inspect.isfunction(target) or inspect.ismethod(target):
-        return False
-    call = inspect.getattr_static(type(target), "__call__", None)
-    return inspect.iscoroutinefunction(call) or inspect.isasyncgenfunction(call)
+    """Whether calling `target` is known to return a coroutine or async
+    generator, decided without running application code.
+
+    Only objects of these exact types are inspected, each through attributes
+    implemented by the type itself: functools.partial (.func), bound methods
+    (.__func__), plain functions (.__code__) and staticmethod/classmethod.
+    For any other object the class dictionaries along type(target).__mro__
+    are read for __call__; a plain, static or class method found there is
+    inspected, and anything else (a custom descriptor, a builtin) counts as
+    not async. No instance attribute, property, __getattr__, __class__ or
+    descriptor __get__ is invoked, and nothing is truth-tested.
+    """
+    while True:
+        kind = type(target)
+        if kind is functools.partial:
+            target = target.func
+        elif kind is types.MethodType:
+            target = target.__func__
+        else:
+            break
+    if kind is types.FunctionType:
+        return _is_async_function(target)
+    call = _static_class_attribute(kind, "__call__")
+    if type(call) in (staticmethod, classmethod):
+        call = call.__func__
+    if type(call) is types.FunctionType:
+        return _is_async_function(call)
+    if call is not None and type(call) in (functools.partial, types.MethodType):
+        return _is_async_callable(call)
+    return False
+
+
+def _real_type_name(obj: Any) -> str:
+    """The name of obj's class as the interpreter stores it. A metaclass
+    cannot replace it, so the result is a plain str or the fallback."""
+    try:
+        name = _TYPE_NAME.__get__(type(obj))
+    except Exception:  # noqa: BLE001 - diagnostics only
+        return "an exception"
+    return name if type(name) is str else "an exception"
 
 
 def _require_sync_predicate(expect: Any) -> None:
     """Refuse, before dispatch, a predicate that cannot return a bool now.
 
-    Detected statically: async functions, async generator functions, objects
-    whose __call__ is either, and functools.partial chains around any of
-    these. Not detected: synchronous wrappers (for example functools.wraps
-    decorators) around async code, since a wrapper may legitimately convert
-    the result; their coroutine result fails the bool check after dispatch.
+    Detected statically (see _is_async_callable): async functions and async
+    generator functions; bound methods, classmethods, staticmethods and
+    functools.partial chains around them; and objects (classes included,
+    through their metaclass) whose class defines such a __call__. Not
+    detected: synchronous wrappers (for example functools.wraps decorators)
+    around async code, since a wrapper may legitimately convert the result,
+    and __call__ supplied by a custom descriptor. Their coroutine result
+    fails the bool check after dispatch.
     """
     if not callable(expect):
         raise TypeError("preflight expect must be a callable returning bool")
@@ -185,13 +243,22 @@ def _prepare_handle(curl_session: Any, fresh: bool) -> None:
     """
     curl_session.curl.setopt(CurlOpt.FRESH_CONNECT, 1 if fresh else 0)
 
+
 @dataclass(frozen=True)
 class _Controls:
-    """Per-request transmission controls; see TransportSession.request."""
+    """Per-request transmission controls; see TransportSession.request.
+
+    Every field must be an actual bool. Checked by exact type, so no truth
+    test or other application code runs."""
 
     refuse_replay: bool = False
     force_http1: bool = False
     follow_redirects: bool = True
+
+    def __post_init__(self) -> None:
+        for name in ("refuse_replay", "force_http1", "follow_redirects"):
+            if type(getattr(self, name)) is not bool:
+                raise TypeError(f"{name} must be True or False")
 
 
 EventSink = Callable[[dict[str, Any]], None]
@@ -264,6 +331,8 @@ class Transport:
         A profile name identifies one definition: asking for a session with a
         different profile under the same name is refused.
         """
+        if not isinstance(profile, TransportProfile):
+            raise TypeError("profile must be a TransportProfile")
         key = (source, profile.name)
         with self._lock:
             existing = self._sessions.get(key)
@@ -293,7 +362,7 @@ class Transport:
         except PolicyViolation:
             raise
         except TransportError as exc:
-            error = RouteUnavailable(f"preflight failed: {type(exc).__name__}")
+            error = RouteUnavailable("preflight request failed")
             error.sent = exc.sent
             raise error from exc
         # From here a response has arrived, so the request was delivered:
@@ -302,23 +371,25 @@ class Transport:
         # coroutine) is guarded, so no exception from it can surface with a
         # default sent=False. Only `result is True` passes: the result is
         # never truth-tested and its __class__ is never consulted (type() and
-        # `is` read the real type). Process-control exceptions
-        # (KeyboardInterrupt, SystemExit) propagate.
+        # `is` read the real type). Messages are constant: no type name,
+        # repr or str of application objects is computed, so no metaclass or
+        # formatting hook runs. The original exception is kept as __cause__.
+        # Process-control exceptions (KeyboardInterrupt, SystemExit) propagate.
         passed = False
         if response.status == 200:
-            invalid: str | None = None
+            invalid = False
             try:
                 result = expect(response)
                 if type(result) is not bool:
-                    invalid = type(result).__name__
+                    invalid = True
                     _discard_awaitable(result)
                 passed = result is True
             except Exception as exc:  # noqa: BLE001 - any predicate failure fails closed
-                error = RouteUnavailable(f"preflight check raised {type(exc).__name__}")
+                error = RouteUnavailable("preflight check raised an exception")
                 error.sent = True
                 raise error from exc
-            if invalid is not None:
-                error = RouteUnavailable(f"preflight check returned {invalid}, not bool")
+            if invalid:
+                error = RouteUnavailable("preflight check returned a result that is not bool")
                 error.sent = True
                 raise error
         if not passed:
@@ -340,9 +411,11 @@ class Transport:
         the request's outcome: it could discard a completed result or replace
         the primary error and its delivery state. So a sink failure is
         counted in `dropped_events` and reported as a RuntimeWarning naming
-        only the exception type. The warning is issued outside the except
-        block, so it carries no chained sink exception, and any failure of
-        the warning machinery itself (filters set to "error", a failing
+        only the exception's class. That name is read through type's own
+        descriptor (see _real_type_name), so a metaclass cannot run code or
+        supply an unformattable value. The warning is issued outside the
+        except block, so it carries no chained sink exception, and any failure
+        of the warning machinery itself (filters set to "error", a failing
         showwarning hook) is ignored. Process-control exceptions propagate.
         """
         if self._on_event is None:
@@ -351,7 +424,7 @@ class Transport:
         try:
             self._on_event(record)
         except Exception as exc:  # noqa: BLE001 - diagnostics must not alter outcomes
-            failed = type(exc).__name__
+            failed = _real_type_name(exc)
         if failed is None:
             return
         with self._lock:
@@ -367,10 +440,24 @@ class Transport:
 
 
 class TransportSession:
+    """One source's requests under one profile.
+
+    `source` and `profile` are read-only. The impersonation target is read
+    from the profile once, at construction; that single value configures the
+    backend and is the value decision B is checked against, so the guard and
+    the TLS configuration cannot disagree.
+    """
+
     def __init__(self, transport: Transport, source: str, profile: TransportProfile) -> None:
+        if not isinstance(profile, TransportProfile):
+            raise TypeError("profile must be a TransportProfile")
+        impersonate = profile.impersonate
+        if impersonate is not None and type(impersonate) is not str:
+            raise TypeError("profile.impersonate must be a str or None")
         self._transport = transport
-        self.source = source
-        self.profile = profile
+        self._source = source
+        self._profile = profile
+        self._impersonate = impersonate
         policy = transport.policy
         # Fixed per-session libcurl options. curl_cffi applies these after its
         # own per-request settings, so they cannot be overridden by a request.
@@ -381,7 +468,7 @@ class TransportSession:
             verify=transport.ca_bundle,
             allow_redirects=False,
             max_redirects=0,
-            impersonate=profile.impersonate,
+            impersonate=impersonate,
             curl_options={
                 CurlOpt.LOW_SPEED_LIMIT: 1,
                 CurlOpt.LOW_SPEED_TIME: max(1, math.ceil(policy.read_inactivity_timeout)),
@@ -391,6 +478,14 @@ class TransportSession:
                 CurlOpt.FOLLOWLOCATION: 0,
             },
         )
+
+    @property
+    def source(self) -> str:
+        return self._source
+
+    @property
+    def profile(self) -> TransportProfile:
+        return self._profile
 
     def close(self) -> None:
         self._curl.close()
@@ -419,36 +514,56 @@ class TransportSession:
         `max_response_bytes` lowers the policy limit for this call; it applies
         to every hop's body as it arrives.
 
-        Three independent controls limit repeated transmission. None of them
-        makes delivery or processing exactly-once, and none bounds charges for
-        separately billable hops on its own:
+        Three independent controls limit repeated transmission. Each must be
+        an actual bool (TypeError otherwise, before any other check). None of
+        them makes delivery or processing exactly-once, and none bounds
+        charges on its own. Each solves a different problem:
 
-        `refuse_replay` (submission replay). A redirect is followed only if
-        the next hop is GET or HEAD without a body: a 303, a 301/302 after
-        POST, or a redirect of a GET/HEAD. A redirect that would resend the
-        method or body (307/308, or 301/302 for methods other than POST)
-        raises PolicyViolation with sent=True, even on the same origin. Every
-        hop also uses a fresh connection, which removes libcurl's resend on a
-        failed reused connection. The HTTP version is unchanged, so it can
-        be used with any profile. It does not limit the number of requests:
-        a GET may still be redirected, even to its own URL.
+        `refuse_replay` (submission replay). Guarantees: a redirect is
+        followed only if the next hop is GET or HEAD without a body (a 303, a
+        301/302 after POST, or a redirect of a GET/HEAD); a redirect that
+        would resend the method or body (307/308, or 301/302 for methods other
+        than POST) raises PolicyViolation with sent=True, even on the same
+        origin; every hop uses a fresh connection, which removes libcurl's
+        resend on a failed reused connection. Does not guarantee: a bounded
+        number of requests (a GET may be redirected, even to its own URL), or
+        one wire transmission (libcurl's fresh-HTTP/2 resends remain). The
+        HTTP version is unchanged, so it can be used with any profile.
 
-        `force_http1` (connection protocol). Every hop uses a fresh HTTP/1.1
-        connection, which also removes libcurl's HTTP/2 resends after
-        REFUSED_STREAM or a GOAWAY below the stream. It changes the ALPN offer
-        and so the TLS fingerprint. By operator decision B it is refused
-        (PolicyViolation, nothing sent) for impersonating profiles. A service
-        that accepts only HTTP/2 may refuse the request.
+        `follow_redirects=False` (application hops). Guarantees: the first
+        response, a 3xx included, is returned unfollowed, so the transport
+        issues one application request per call. Does not guarantee: one
+        wire transmission, or a fresh connection (a bodyless GET, HEAD or
+        OPTIONS may reuse one and be resent by libcurl if it fails).
 
-        `follow_redirects=False` returns the first response, a 3xx included,
-        unfollowed: one transport request per call. For operations where
-        every hop must be separately authorized and reserved, such as billed
-        retrievals.
+        `force_http1` (connection protocol). Guarantees: every hop uses a
+        fresh HTTP/1.1 connection, which also removes libcurl's HTTP/2
+        resends after REFUSED_STREAM or a GOAWAY below the stream. It changes
+        the ALPN offer and so the TLS fingerprint. By operator decision B it
+        is refused (PolicyViolation, sent=False, nothing sent) for
+        impersonating profiles; there is no exception switch. A service that
+        accepts only HTTP/2 may refuse the request.
+
+        Recommended combinations (subject to operator decisions A and C and
+        provider requirements):
+        - Consequential submissions on a compatible API profile: all three,
+          refuse_replay=True, force_http1=True, follow_redirects=False.
+        - Billed retrievals: refuse_replay=True and follow_redirects=False
+          together. Neither alone is sufficient. Together they limit the
+          request to one application hop on a fresh connection, but cannot
+          guarantee one HTTP/2 wire transmission: libcurl resends a fresh
+          HTTP/2 request after REFUSED_STREAM or a GOAWAY excluding its
+          stream (RFC 9113: not processed). Repeated transmission is not
+          evidence of repeated processing or charging.
 
         By default same-origin 307/308 redirects are followed with the body.
         That is an application-followed redirect, not a libcurl retry, and it
         transmits the body once per hop.
         """
+        # Exact bools only, checked first and read once: a value's truth is
+        # never evaluated, so a string "false" or an object whose truth
+        # changes cannot pass one check and behave differently at dispatch.
+        controls = _Controls(refuse_replay, force_http1, follow_redirects)
         transport = self._transport
         policy = transport.policy
         caller_headers = dict(headers or {})
@@ -466,11 +581,12 @@ class TransportSession:
             raise ValueError("max_response_bytes must be a positive integer")
         limit = min(max_response_bytes or policy.max_response_bytes, policy.max_response_bytes)
 
-        if force_http1 and self.profile.impersonate is not None:
+        # Decision B, checked against the impersonation target the backend was
+        # configured with (not a value that could be changed afterwards).
+        if controls.force_http1 and self._impersonate is not None:
             raise PolicyViolation(
                 "force_http1 would change the browser profile's TLS fingerprint (decision B)"
             )
-        controls = _Controls(bool(refuse_replay), bool(force_http1), bool(follow_redirects))
 
         started = time.monotonic()
         deadline_at = started + policy.deadline

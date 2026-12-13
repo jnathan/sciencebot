@@ -1398,14 +1398,29 @@ class FifthReviewTests(unittest.TestCase):
 
     def test_refuse_replay_still_follows_retrieval_redirect_to_same_url(self):
         # The fifth review's case: refuse_replay prevents submission replay,
-        # not repeated retrieval. A GET redirected to its own URL is sent
-        # twice. Use follow_redirects=False to bound the request count.
+        # not repeated retrieval. A GET or HEAD redirected to its own URL is
+        # sent twice. follow_redirects=False bounds it to one request.
+        # Corrected in round seven: the earlier version redirected to /ok, a
+        # different URL. Only the first request is redirected, so there is
+        # no loop.
+        def respond(request, earlier):
+            if not earlier:
+                return b"HTTP/1.1 307 Temporary Redirect\r\nLocation: /same\r\nContent-Length: 0\r\n\r\n"
+            return b"HTTP/1.1 200 OK\r\nContent-Length: 0\r\n\r\n"
+
         for method in ("GET", "HEAD"):
-            with self.subTest(method=method):
-                self.a.requests.clear()
-                url = self.a.url("/redirect?code=307&to=%2Fok")
-                self.transport().session("src").request(method, url, refuse_replay=True)
-                self.assertEqual(len(self.a.requests), 2)
+            for options, statuses in (({"refuse_replay": True}, 200),
+                                      ({"refuse_replay": True, "follow_redirects": False}, 307)):
+                with self.subTest(method=method, **options):
+                    server = ScriptedServer(respond)
+                    self.addCleanup(server.close)
+                    url = server.url("/same")
+                    response = self.transport().session("src").request(method, url, **options)
+                    server.close()
+                    self.assertEqual(response.status, statuses)
+                    expected = 2 if options.get("follow_redirects", True) else 1
+                    self.assertEqual([(r["method"], r["path"]) for r in server.requests],
+                                     [(method, "/same")] * expected)
 
     def test_follow_redirects_false_returns_the_redirect_unfollowed(self):
         target = self.a.url("/ok")
@@ -1599,6 +1614,590 @@ class FifthReviewTests(unittest.TestCase):
         self.assertEqual(len(self.a.requests), 1)
         self.assertNotIn("expect", self.a.requests[0]["headers"])
         self.assertEqual(len(self.a.requests[0]["body"]), 1_100_000)
+
+
+class _Truth:
+    """A synthetic control value whose truth test is observable: it records
+    each evaluation and answers from `answers` (or raises once they run
+    out)."""
+
+    def __init__(self, *answers):
+        self.answers = list(answers)
+        self.evaluated = 0
+
+    def __bool__(self):
+        self.evaluated += 1
+        if not self.answers:
+            raise RuntimeError("synthetic truth failure")
+        return self.answers.pop(0)
+
+
+class SixthReviewTests(unittest.TestCase):
+    """Regressions for docs/transport-audit-sixth-review.md.
+
+    Tests named test_characterize_* record what the pinned backend does; they
+    are not guarantees made by this package. Every other test checks
+    behaviour that the transport itself enforces."""
+
+    CONTROLS = ("refuse_replay", "force_http1", "follow_redirects")
+
+    def setUp(self):
+        self.a = OriginServer("a")
+        self.addCleanup(self.a.close)
+
+    def transport(self, on_event=None, **policy):
+        settings = dict(
+            route=Route.direct(), allow_direct=True, allowed_schemes=HTTP,
+            allow_private_destinations=True,
+        )
+        settings.update(policy)
+        t = Transport(TransportPolicy(**settings), rate_limiter=fast_limiter(), on_event=on_event)
+        self.addCleanup(t.close)
+        return t
+
+    def h2_server(self, action):
+        if shutil.which("openssl") is None:
+            self.skipTest("openssl not available")
+        directory = tempfile.mkdtemp()
+        self.addCleanup(shutil.rmtree, directory)
+        context, cert = loopback_tls_context(directory, ["h2", "http/1.1"])
+        server = H2Server(context, action)
+        self.addCleanup(server.close)
+        return server, cert
+
+    def trace(self, server):
+        server.close()
+        self.assertEqual((server.leaked_threads, server.open_connections), (0, 0))
+        return [(s["conn"], s["stream"], s["body"]) for s in server.streams]
+
+    # --- Finding 1: decision B and immutable session identity ------------
+
+    def test_session_identity_cannot_be_reassigned(self):
+        session = self.transport().session("src", CHROME)
+        for name, value in (("profile", API), ("source", "other")):
+            with self.subTest(attribute=name):
+                with self.assertRaises(AttributeError):
+                    setattr(session, name, value)
+        self.assertIs(session.profile, CHROME)
+        self.assertEqual(session.source, "src")
+        # The reviewer's sequence: after the attempted reassignment the guard
+        # still sees the backend's impersonation, so nothing is sent.
+        with mock.patch.object(session._curl, "request") as backend:
+            with self.assertRaises(PolicyViolation) as caught:
+                session.post(self.a.url("/ok"), content=b"order", force_http1=True)
+        self.assertFalse(caught.exception.sent)
+        backend.assert_not_called()
+        self.assertEqual(self.a.requests, [])
+
+    def test_session_profile_must_be_a_transport_profile(self):
+        t = self.transport()
+        for profile in ("chrome", None, mock.Mock(impersonate=None)):
+            with self.subTest(profile=type(profile).__name__):
+                with self.assertRaises(TypeError):
+                    t.session("src", profile)
+
+    def test_request_controls_require_exact_booleans(self):
+        # Checked before header, destination or decision-B policy: the
+        # destination here uses a disallowed scheme and still gets TypeError.
+        invalid = ("false", "", 0, 1, None, 1.0, [])
+        for profile in (API, CHROME):
+            session = self.transport().session("src", profile)
+            for control in self.CONTROLS:
+                for value in invalid:
+                    with self.subTest(profile=profile.name, control=control, value=repr(value)):
+                        with mock.patch.object(session._curl, "request") as backend:
+                            with self.assertRaises(TypeError):
+                                session.get(self.a.url("/ok"), **{control: value})
+                            with self.assertRaises(TypeError):
+                                session.get("ftp://127.0.0.1/x", **{control: value})
+                        backend.assert_not_called()
+        self.assertEqual(self.a.requests, [])
+
+    def test_control_truth_values_are_never_evaluated(self):
+        # The reviewer's synthetic value answered False to the guard and True
+        # at dispatch. Neither changing nor raising truth values are read.
+        for profile in (API, CHROME):
+            session = self.transport().session("src", profile)
+            for control in self.CONTROLS:
+                for value in (_Truth(False, True), _Truth(True, False), _Truth()):
+                    with self.subTest(profile=profile.name, control=control, answers=value.answers):
+                        with mock.patch.object(session._curl, "request") as backend:
+                            with self.assertRaises(TypeError):
+                                session.post(self.a.url("/ok"), content=b"x", **{control: value})
+                        backend.assert_not_called()
+                        self.assertEqual(value.evaluated, 0)
+        self.assertEqual(self.a.requests, [])
+
+    def test_decision_b_refusal_is_before_dispatch_for_every_combination(self):
+        session = self.transport().session("src", CHROME)
+        for refuse_replay in (False, True):
+            for follow_redirects in (False, True):
+                with self.subTest(refuse_replay=refuse_replay, follow_redirects=follow_redirects):
+                    with mock.patch.object(session._curl, "request") as backend:
+                        with self.assertRaises(PolicyViolation) as caught:
+                            session.get(self.a.url("/ok"), force_http1=True,
+                                        refuse_replay=refuse_replay,
+                                        follow_redirects=follow_redirects)
+                    self.assertFalse(caught.exception.sent)
+                    backend.assert_not_called()
+        self.assertEqual(self.a.requests, [])
+
+    def test_valid_control_combinations_keep_protocol_selection(self):
+        # Local ALPN selection only; this cannot measure a TLS fingerprint.
+        server, cert = self.h2_server(lambda record, done: "ok")
+        expected = []
+        for profile in (API, CHROME):
+            for refuse_replay in (False, True):
+                for follow_redirects in (False, True):
+                    for force_http1 in ((False, True) if profile is API else (False,)):
+                        t = self.transport(ca_bundle=cert)
+                        response = t.session("src", profile).get(
+                            server.url("/x"), refuse_replay=refuse_replay,
+                            force_http1=force_http1, follow_redirects=follow_redirects,
+                        )
+                        t.close()
+                        self.assertEqual(response.status, 200)
+                        expected.append("http/1.1" if force_http1 else "h2")
+        self.trace(server)
+        self.assertEqual(server.protocols, expected)
+        self.assertEqual(len(expected), 12)
+
+    # --- Finding 2: what the retrieval controls bound --------------------
+
+    def test_characterize_warmed_retrieval_without_following_is_resent(self):
+        # follow_redirects=False bounds application hops only. A bodyless GET
+        # on a warmed HTTP/2 connection is still resent by libcurl after a
+        # covering GOAWAY, a lower GOAWAY or a plain close.
+        for profile in (API, CHROME):
+            for mode in ("goaway-equal", "goaway-below", "close"):
+                with self.subTest(profile=profile.name, mode=mode):
+                    server, cert = self.h2_server(
+                        lambda record, done: mode if len(done) == 2 else "ok")
+                    session = self.transport(ca_bundle=cert).session("src", profile)
+                    session.get(server.url("/warm"))
+                    response = session.get(server.url("/x"), follow_redirects=False)
+                    self.assertEqual(response.status, 200)
+                    self.assertEqual(self.trace(server), [(0, 1, b""), (0, 3, b""), (1, 1, b"")])
+
+    def test_characterize_fresh_retrieval_with_both_controls(self):
+        # refuse_replay=True with follow_redirects=False: a fresh connection
+        # and one application hop. libcurl still resends after REFUSED_STREAM
+        # or a GOAWAY below the stream (RFC 9113: not processed), and the
+        # caller sees one 200. A covering GOAWAY or a plain close is not
+        # resent and is reported with sent=True.
+        for profile in (API, CHROME):
+            for mode, resent in (("refuse", True), ("goaway-below", True),
+                                 ("goaway-equal", False), ("close", False)):
+                with self.subTest(profile=profile.name, mode=mode):
+                    server, cert = self.h2_server(
+                        lambda record, done: mode if len(done) == 1 else "ok")
+                    session = self.transport(ca_bundle=cert).session("src", profile)
+                    try:
+                        outcome = session.get(server.url("/x"), refuse_replay=True,
+                                              follow_redirects=False).status
+                    except TransportError as exc:
+                        outcome = ("error", exc.sent)
+                    trace = self.trace(server)
+                    if resent:
+                        self.assertEqual(outcome, 200)
+                        self.assertEqual(trace, [(0, 1, b""), (1, 1, b"")])
+                    else:
+                        self.assertEqual(outcome, ("error", True))
+                        self.assertEqual(trace, [(0, 1, b"")])
+
+    def test_force_http1_with_both_retrieval_controls_transmits_once(self):
+        # The API-only combination that does bound wire transmissions on the
+        # tested paths: the fixture serves HTTP/1.1 and closes without reply.
+        for mode in ("refuse", "goaway-below", "goaway-equal", "close"):
+            with self.subTest(mode=mode):
+                server, cert = self.h2_server(lambda record, done: mode)
+                with self.assertRaises(TransportError) as caught:
+                    self.transport(ca_bundle=cert).session("src", API).get(
+                        server.url("/x"), refuse_replay=True, force_http1=True,
+                        follow_redirects=False,
+                    )
+                self.assertTrue(caught.exception.sent)
+                self.assertEqual(self.trace(server), [(0, None, b"")])
+                self.assertEqual(server.protocols, ["http/1.1"])
+
+    def test_retrieval_controls_use_a_fresh_connection_and_one_hop(self):
+        # The part the transport itself guarantees: refuse_replay makes the
+        # request use a new connection, and follow_redirects=False returns the
+        # 3xx without a second application request.
+        def respond(request, earlier):
+            if request["path"] == "/warm":
+                return ScriptedServer.OK
+            return b"HTTP/1.1 302 Found\r\nLocation: /warm\r\nContent-Length: 0\r\n\r\n"
+
+        server = ScriptedServer(respond)
+        self.addCleanup(server.close)
+        session = self.transport().session("src")
+        session.get(server.url("/warm"))
+        response = session.get(server.url("/billed"), refuse_replay=True, follow_redirects=False)
+        server.close()
+        self.assertEqual(response.status, 302)
+        self.assertEqual([(r["conn"], r["path"]) for r in server.requests],
+                         [(0, "/warm"), (1, "/billed")])
+
+    # --- Finding 3: preflight and sink diagnostics -----------------------
+
+    @staticmethod
+    def hostile_names():
+        """Classes whose metaclass breaks type-name lookup or formatting."""
+
+        class Unformattable:
+            def __format__(self, spec):
+                raise TransportError("synthetic format")
+
+            def __str__(self):
+                raise TransportError("synthetic str")
+
+            __repr__ = __str__
+
+        class RaisingName(type):
+            @property
+            def __name__(cls):
+                raise TransportError("synthetic name")
+
+        class BadName(type):
+            @property
+            def __name__(cls):
+                return Unformattable()
+
+        return RaisingName, BadName
+
+    def test_preflight_exception_with_hostile_metaclass_reports_sent(self):
+        for meta in self.hostile_names():
+            with self.subTest(meta=meta.__qualname__):
+                hostile = meta("Hostile", (Exception,), {})
+                raised = hostile()
+
+                def expect(response):
+                    raise raised
+
+                self.a.requests.clear()
+                with self.assertRaises(RouteUnavailable) as caught:
+                    self.transport().preflight(self.a.url("/ok"), expect=expect)
+                self.assertTrue(caught.exception.sent)
+                self.assertIs(caught.exception.__cause__, raised)
+                self.assertEqual(len(self.a.requests), 1)
+
+    def test_preflight_result_with_hostile_metaclass_reports_sent(self):
+        for meta in self.hostile_names():
+            with self.subTest(meta=meta.__qualname__):
+                result = meta("Hostile", (), {})()
+                with self.assertRaises(RouteUnavailable) as caught:
+                    self.transport().preflight(self.a.url("/ok"), expect=lambda r: result)
+                self.assertTrue(caught.exception.sent)
+
+    def test_preflight_nested_transport_errors_cannot_lower_sent(self):
+        # A predicate raising the transport's own errors with sent=False
+        # (including PolicyViolation, which is re-raised unwrapped before a
+        # response) is reported as a delivered failure, with the cause kept.
+        for kind in (TransportError, PolicyViolation, RouteUnavailable, DeadlineExceeded):
+            with self.subTest(kind=kind.__name__):
+                raised = kind("synthetic secret-marker")
+                raised.sent = False
+
+                def expect(response):
+                    raise raised
+
+                with self.assertRaises(RouteUnavailable) as caught:
+                    self.transport().preflight(self.a.url("/ok?token=query-marker"), expect=expect)
+                self.assertTrue(caught.exception.sent)
+                self.assertIs(caught.exception.__cause__, raised)
+                self.assertNotIn("secret-marker", str(caught.exception))
+                self.assertNotIn("query-marker", str(caught.exception))
+
+    def test_preflight_messages_are_constant(self):
+        class Named(Exception):
+            pass
+
+        def raising(response):
+            raise Named("secret-marker")
+
+        messages = set()
+        for expect in (raising, lambda r: "secret-marker", lambda r: Named()):
+            with self.assertRaises(RouteUnavailable) as caught:
+                self.transport().preflight(self.a.url("/ok"), expect=expect)
+            messages.add(str(caught.exception))
+        self.assertEqual(messages, {"preflight check raised an exception",
+                                    "preflight check returned a result that is not bool"})
+
+    def test_sink_failure_with_hostile_metaclass_keeps_outcome(self):
+        for meta in self.hostile_names():
+            hostile = meta("SinkFailure", (Exception,), {})
+
+            def sink(event, hostile=hostile):
+                raise hostile("secret-marker")
+
+            for strict in (False, True):
+                with self.subTest(meta=meta.__qualname__, warnings_as_errors=strict):
+                    t = self.transport(on_event=sink)
+                    with warnings.catch_warnings(record=True) as seen:
+                        warnings.simplefilter("error" if strict else "always", RuntimeWarning)
+                        response = t.session("src").get(self.a.url("/ok"))
+                        with self.assertRaises(ResponseTooLarge) as caught:
+                            t.session("src").get(self.a.url("/big?n=100"), max_response_bytes=10)
+                    self.assertEqual(response.text(), "ok:a")
+                    self.assertTrue(caught.exception.sent)
+                    self.assertGreater(t.dropped_events, 0)
+                    text = " ".join(str(w.message) for w in seen)
+                    self.assertNotIn("secret-marker", text)
+                    if not strict:
+                        # The real class name, read without the metaclass.
+                        self.assertIn("SinkFailure", text)
+
+    # --- Finding 4: static async predicate detection ---------------------
+
+    def preflight_passes(self, expect):
+        self.a.requests.clear()
+        response = self.transport().preflight(self.a.url("/ok"), expect=expect)
+        self.assertEqual(response.status, 200)
+        self.assertEqual(len(self.a.requests), 1)
+
+    def test_async_detection_does_not_run_instance_hooks(self):
+        reads = []
+
+        class CodeProperty:
+            @property
+            def __code__(self):
+                reads.append("__code__")
+                raise AttributeError("__code__")
+
+            def __call__(self, response):
+                return True
+
+        class ClassProperty:
+            @property
+            def __class__(self):
+                reads.append("__class__")
+                raise RuntimeError("synthetic class")
+
+            def __call__(self, response):
+                return True
+
+        class Dynamic:
+            def __getattr__(self, name):
+                reads.append(name)
+                raise AttributeError(name)
+
+            def __call__(self, response):
+                return True
+
+        class FakeFunction:
+            # An instance claiming function-like attributes.
+            __call__ = lambda self, response: True
+
+            def __getattribute__(self, name):
+                if name != "__call__":
+                    reads.append(name)
+                return object.__getattribute__(self, name)
+
+        for kind in (CodeProperty, ClassProperty, Dynamic, FakeFunction):
+            with self.subTest(kind=kind.__name__):
+                self.preflight_passes(kind())
+        self.assertEqual(reads, [])
+
+    def test_async_detection_does_not_bind_call_descriptors(self):
+        # A non-function __call__ descriptor cannot be classified without
+        # running it, so it is left to the post-response checks. It is first
+        # bound by the predicate call itself, after dispatch.
+        bound_at = []
+        requests = self.a.requests
+
+        class Descriptor:
+            def __get__(self, instance, owner=None):
+                bound_at.append(len(requests))
+                return lambda response: True
+
+        class Callable:
+            __call__ = Descriptor()
+
+        self.preflight_passes(Callable())
+        self.assertEqual(bound_at, [1], "bound once, after the request was sent")
+
+    def test_async_detection_rejects_recognizable_async_forms(self):
+        class Owner:
+            async def check(self, response):
+                return True
+
+            @classmethod
+            async def class_check(cls, response):
+                return True
+
+            @staticmethod
+            async def static_check(response):
+                return True
+
+        class AsyncStaticCall:
+            __call__ = staticmethod(Owner.static_check)
+
+        class AsyncMeta(type):
+            async def __call__(cls, response):
+                return True
+
+        class AsyncClass(metaclass=AsyncMeta):
+            pass
+
+        class AsyncCall:
+            async def __call__(self, response):
+                return True
+
+        forms = {
+            "bound method": Owner().check,
+            "classmethod": Owner.class_check,
+            "staticmethod": Owner.static_check,
+            "partial of bound method": functools.partial(Owner().check),
+            "staticmethod __call__": AsyncStaticCall(),
+            "async metaclass __call__": AsyncClass,
+            "method wrapping async instance": types.MethodType(AsyncCall(), object()),
+        }
+        for name, expect in forms.items():
+            with self.subTest(form=name):
+                with self.assertRaises(TypeError):
+                    self.transport().preflight(self.a.url("/ok"), expect=expect)
+        self.assertEqual(self.a.requests, [])
+
+    def test_async_detection_accepts_synchronous_forms(self):
+        class Owner:
+            def check(self, response):
+                return True
+
+            @classmethod
+            def class_check(cls, response):
+                return True
+
+            def __call__(self, response):
+                return True
+
+        class StaticCall:
+            __call__ = staticmethod(lambda response: True)
+
+        def check(response, expected=200):
+            return response.status == expected
+
+        forms = {
+            "function": check,
+            "lambda": lambda r: True,
+            "bound method": Owner().check,
+            "classmethod": Owner.class_check,
+            "callable instance": Owner(),
+            "staticmethod __call__": StaticCall(),
+            "partial": functools.partial(check, expected=200),
+            "partial of partial": functools.partial(functools.partial(check), expected=200),
+            "builtin type": bool,
+        }
+        with warnings.catch_warnings(record=True) as caught:
+            warnings.simplefilter("always")
+            for name, expect in forms.items():
+                with self.subTest(form=name):
+                    self.preflight_passes(expect)
+            gc.collect()
+        self.assertFalse([w for w in caught if "never awaited" in str(w.message)])
+
+    # --- Finding 5: fixture callback failures ----------------------------
+
+    CALLBACK_FAILURES = (RuntimeError("synthetic"), OSError("synthetic"),
+                         ConnectionResetError("synthetic"))
+
+    def test_scripted_fixture_surfaces_callback_failures(self):
+        cases = [(exc, type(exc).__name__) for exc in self.CALLBACK_FAILURES]
+        cases.append(("text", "respond returned str"))
+        for outcome, expected in cases:
+            with self.subTest(outcome=expected):
+                def respond(request, earlier, outcome=outcome):
+                    if isinstance(outcome, BaseException):
+                        raise outcome
+                    return outcome
+
+                server = ScriptedServer(respond)
+                self.addCleanup(server.close)
+                with self.assertRaises(TransportError):
+                    self.transport().session("src").get(server.url("/x"))
+                with self.assertRaisesRegex(AssertionError, expected):
+                    server.close()
+                self.assertEqual((server.leaked_threads, server.open_connections), (0, 0))
+
+    def test_h2_fixture_surfaces_callback_failures(self):
+        cases = [(exc, type(exc).__name__) for exc in self.CALLBACK_FAILURES]
+        cases.append((None, "unknown action None"))
+        for outcome, expected in cases:
+            with self.subTest(outcome=expected):
+                def action(record, done, outcome=outcome):
+                    if isinstance(outcome, BaseException):
+                        raise outcome
+                    return outcome
+
+                server, cert = self.h2_server(action)
+                with self.assertRaises(TransportError):
+                    self.transport(ca_bundle=cert).session("src").post(server.url("/x"), content=b"x")
+                with self.assertRaisesRegex(AssertionError, expected):
+                    server.close()
+                self.assertEqual((server.leaked_threads, server.open_connections), (0, 0))
+
+    def test_fixtures_tolerate_client_disconnects_and_shutdown(self):
+        # Expected network events are not failures: a client that closes mid
+        # request, one that never finishes the TLS handshake, and an idle
+        # connection still open at close().
+        scripted = ScriptedServer(lambda request, earlier: ScriptedServer.OK)
+        self.addCleanup(scripted.close)
+        h2, _ = self.h2_server(lambda record, done: "ok")
+        clients = []
+        for port, payload in ((scripted.port, b"GET /x HTTP/1.1\r\nHo"), (scripted.port, b""),
+                              (h2.port, b"\x16\x03\x01"), (h2.port, b"")):
+            client = socket.create_connection(("127.0.0.1", port))
+            if payload:
+                client.sendall(payload)
+            clients.append(client)
+        clients[0].close()
+        clients[2].close()
+        time.sleep(0.2)
+        for server in (scripted, h2):
+            server.close()  # raises if a handler recorded a failure
+            self.assertEqual((server.leaked_threads, server.open_connections), (0, 0))
+        for client in clients:
+            client.close()
+
+    # --- Finding 6 (Expect): automatic, caller-supplied and 417 ----------
+
+    def test_caller_expect_header_is_refused(self):
+        # Expect is a framing field: libcurl resends a body after a 417 to a
+        # request that carried it. Callers may not supply it.
+        for value in ("100-continue", ""):
+            with self.subTest(value=value):
+                with self.assertRaises(PolicyViolation) as caught:
+                    self.transport().session("src").post(
+                        self.a.url("/ok"), content=b"x", headers={"Expect": value})
+                self.assertFalse(caught.exception.sent)
+        with self.assertRaises(PolicyViolation):
+            TransportProfile("custom", headers={"expect": "100-continue"})
+        self.assertEqual(self.a.requests, [])
+
+    def test_characterize_backend_drops_caller_expect(self):
+        # Backend tripwire behind the refusal: curl_cffi blanks Expect even
+        # when a header is passed to it directly, so the body goes once.
+        from curl_cffi import requests as curl_requests
+
+        with curl_requests.Session(trust_env=False) as backend:
+            backend.post(self.a.url("/ok"), data=b"y" * 2048,
+                         headers={"Expect": "100-continue"})
+        self.assertEqual(len(self.a.requests), 1)
+        self.assertNotIn("expect", self.a.requests[0]["headers"])
+
+    def test_unsolicited_417_is_returned_without_a_resend(self):
+        # Without Expect on the wire, a 417 is an ordinary final response.
+        def respond(request, earlier):
+            return b"HTTP/1.1 417 Expectation Failed\r\nContent-Length: 0\r\n\r\n"
+
+        server = ScriptedServer(respond)
+        self.addCleanup(server.close)
+        response = self.transport().session("src").post(server.url("/upload"),
+                                                        content=b"z" * 1_100_000)
+        server.close()
+        self.assertEqual(response.status, 417)
+        self.assertEqual([(r["conn"], len(r["body"])) for r in server.requests],
+                         [(0, 1_100_000)])
 
 
 class ProxyRouteTests(unittest.TestCase):

@@ -169,8 +169,8 @@ assumptions.
 
 ## Remediation status
 
-Updated 2026-12-12 after six rounds of fixes on `design-0.1`. Each round is
-described in the [audit response](transport-audit-response.md):
+Updated 2026-12-13 after seven rounds of fixes on `design-0.1`. Each round
+is described in the [audit response](transport-audit-response.md):
 - round two answers the [response review](transport-audit-response-review.md)
   ([revision](transport-audit-response.md#revision-after-review));
 - round three answers the [re-review](transport-audit-revision-review.md)
@@ -183,83 +183,93 @@ described in the [audit response](transport-audit-response.md):
   committed as `d597e31`;
 - round six answers the [fifth review](transport-audit-fifth-review.md)
   ([fifth revision](transport-audit-response.md#revision-after-fifth-review)),
-  uncommitted on top of `d597e31`.
+  committed as `f342be7`;
+- round seven answers the [sixth review](transport-audit-sixth-review.md)
+  ([sixth revision](transport-audit-response.md#revision-after-sixth-review)),
+  committed with this table.
 
-Round six: 162 tests pass, with 0 skips. 14 mutations were all detected.
-81 sensitive test methods passed 10 sequential runs. No threads, test
-sockets or unawaited-coroutine warnings remain.
+Correction (2026-12-13): the round-six paragraph previously here said that
+round as uncommitted; it was committed as `f342be7` before the sixth
+review.
+
+Round seven: 187 tests pass, with 0 skips. Results, repeats and cleanup are
+in the sixth revision.
 
 Statuses:
-- **confirmed:** verified by the fifth review;
-- **fixed:** implemented in round six, pending independent re-review;
+- **confirmed:** verified by an independent review (the sixth unless
+  stated);
+- **fixed:** implemented in round seven, pending independent re-review;
 - **characterized:** backend behaviour pinned by tests, not changed;
 - **risk:** accepted residual risk;
 - **open:** not addressed.
 
 ```
 Finding   Status        Notes
-H1        confirmed     Public-header and cross-origin replay controls.
-                        Default same-origin 307/308 replay is deliberate.
-H2        open          Credentials selected by destination origin only.
+H1        confirmed     Cross-origin replay and header rules. Default
+                        same-origin 307/308 replay is deliberate.
+H2        open          Credential authorization: credentials are
+                        selected by destination origin only.
 H3        open          High. Resolved-address enforcement outstanding.
-M1        fixed         Round 6: preflight validation fully guarded;
-                        sent=True can no longer be lost to an invalid
-                        result. Normal path confirmed.
-Redirect  fixed         Round 6: single_attempt removed. refuse_replay
-                        refuses method/body-resending redirects on any
-                        origin (confirmed for submissions in round 5);
-                        follow_redirects=False returns 3xx unfollowed
-                        (one request per call). GET/HEAD redirects are
-                        still followed under refuse_replay, even to the
-                        same URL.
-Reuse     fixed         Round 6: any request with a body uses a fresh
-                        connection; refuse_replay/force_http1 make every
-                        hop fresh.
-                        Characterized: on a reused HTTP/2 connection,
-                        covering GOAWAY, GOAWAY below, or a plain close
-                        all led libcurl to resend a bodyless GET or
-                        OPTIONS (wire trace; branch not identified).
-Decision  fixed         Round 6, operator decision B: force_http1 is
-B                       refused for impersonating profiles; no exception
-                        path exists.
-Retrans.  risk          Accepted, documented, for requests without the
-                        controls, and for browser profiles:
-                        - default same-origin 307/308 resends the body;
-                        - bodyless GET/HEAD/OPTIONS resent after a reused
-                          connection fails (possible duplicate processing
-                          if the stream was covered);
+M1        fixed         Round 7: constant preflight messages; no type
+                        name, repr or str of application objects is
+                        computed, so metaclass hooks cannot lose
+                        sent=True. Cause kept. Normal path confirmed.
+Redirect  confirmed     One application hop when following is disabled,
+                        not one wire attempt. Round 7: same-URL test now
+                        redirects to the same URL (test fix only).
+Reuse     confirmed     Content forces fresh connections. Fresh HTTP/2
+                        resends remain possible (see Retrans.).
+Decision  fixed         Round 7: session source/profile read-only; the
+B                       guard checks the impersonation target the backend
+                        was built with; controls must be exact bools,
+                        checked before any other validation. No exception
+                        switch. Standard calls confirmed in round 6.
+Retrans.  risk          Accepted, documented. Present for requests
+                        without force_http1, which includes every browser
+                        profile request and API requests that use
+                        refuse_replay + follow_redirects=False alone:
                         - fresh HTTP/2 REFUSED_STREAM / GOAWAY-below
-                          resends (RFC 9113: not processed). These remain
-                          for browser profiles under decision B;
-                        - GET/HEAD redirect hops are separate requests
-                          and may be separately billed;
-                        - a server ignoring RFC 9113 semantics, HTTP/3 and
-                          0-RTT (untested), intermediary retries,
-                          ambiguous outcomes (sent=True, no response),
-                          h2-only services refusing force_http1.
-                        417: Expect is blanked, so one transmission (tripwire
-                        test). Duplicate processing needs provider
-                        idempotency (prevention) and reconciliation
-                        (detection); decisions A and C pending.
-M2        confirmed     Per-hop decoded limit; chain arithmetic.
-M3        confirmed     Listed repr fields. Exception chains not audited.
-Ports     confirmed     Malformed authorities and ports.
-Profiles  confirmed     Case-duplicate header names refused.
-Preflight fixed         Round 6: whole post-response step guarded; exact
-                        coroutine check (no __class__); partials of async
-                        instances and async-generator __call__ rejected
-                        early. Sync wrappers fail after dispatch; nested
-                        coroutines stay with the caller.
-Evidence  fixed         Round 6: positive REQUEST_SIZE tripwire after
-                        receipt, and an Expect tripwire. Pinned backend
-                        path confirmed in round 5.
-CA env    confirmed     File selection. CAPATH and 0-RTT not verified.
-Policy    confirmed     Public reassignment guard.
-Limiter   confirmed     Expiry and idle eviction; scheduling trade-offs.
-Fixture   fixed         Round 6: unknown actions and handler failures
-                        raise from close(); GOAWAY last-stream-id from
-                        processing history; "close" action. Sequential
-                        HTTP/2 only.
+                          resends (RFC 9113: not processed); the caller
+                          sees one response;
+                        - bodyless GET/HEAD/OPTIONS resent after a reused
+                          connection fails, unless refuse_replay or
+                          force_http1 (follow_redirects=False alone does
+                          not prevent it);
+                        - default same-origin 307/308 resends the body;
+                        - GET/HEAD redirect hops are separate requests;
+                        - a server ignoring RFC 9113, HTTP/3 and 0-RTT
+                          (untested), intermediary retries, ambiguous
+                          outcomes, h2-only services refusing force_http1.
+                        Neither retrieval control alone is sufficient for
+                        billed retrievals; together they bound application
+                        hops, not wire transmissions. No duplicate
+                        processing or charge has been demonstrated.
+M2        confirmed     Decoded per-hop limit and chain arithmetic.
+M3        confirmed     Listed repr fields only.
+Ports     confirmed     Existing invalid authorities and port cases.
+Profiles  fixed         Round 7: session profile reassignment refused;
+                        non-profile values refused. Duplicate-name tests
+                        confirmed in round 6.
+Preflight fixed         Round 7: async detection reads only attributes
+                        implemented by Python's function, method, partial,
+                        staticmethod/classmethod and class-dictionary
+                        machinery; no instance property, __class__,
+                        __getattr__ or descriptor __get__ runs. Exact bool
+                        result check and direct coroutine cleanup
+                        confirmed in round 6.
+Evidence  confirmed     Positive and zero REQUEST_SIZE on the pinned path.
+                        Round 7 (fixed): Expect reserved for callers and
+                        profiles; backend blanking and an unsolicited 417
+                        characterized by tests.
+CA env    confirmed     Tested CA selection only.
+Policy    confirmed     Transport policy and CA properties read-only.
+Limiter   confirmed     Eviction and admission regressions; deferred
+                        scheduling limits stand.
+Fixture   fixed         Round 7: callback exceptions (OSError included)
+                        and invalid results become FixtureError at the
+                        callback boundary; socket/TLS errors outside it
+                        remain expected network events. Sequential GOAWAY
+                        history confirmed in round 6.
 ```
 
 Not done from the handoff: a per-chain total byte budget, operation-scoped

@@ -797,8 +797,9 @@ The implementation is in `src/sciencebot/transport/`:
   profiles cannot carry credential headers such as `Authorization` or
   `Cookie`. Header names and values are syntax-checked (no CR/LF), names
   that differ only in case are refused, and
-  `Host`, `Content-Length`, `Transfer-Encoding` and `Connection` are
-  reserved for the backend. Credentials are not yet scoped by source, so a
+  `Host`, `Content-Length`, `Transfer-Encoding`, `Connection` and `Expect`
+  are reserved for the backend (`Expect` since 2026-12-13: it controls
+  when a body is sent and can lead a client to resend after a 417). Credentials are not yet scoped by source, so a
   redirected hop or preflight can attach a stored credential for its origin
   (audit H2, open).
 - TLS certificate validation is always on, against one CA file passed to
@@ -825,8 +826,10 @@ The implementation is in `src/sciencebot/transport/`:
 - Event sinks are best-effort diagnostics, not a ledger. A sink that raises
   cannot change a request's outcome, even with warnings promoted to errors
   or a failing warning hook. Such failures are counted in
-  `Transport.dropped_events` and warned about by exception type only.
-  Preflight predicates that raise fail closed with `sent=True`.
+  `Transport.dropped_events` and warned about by exception class name only,
+  read so that a metaclass cannot run code. Preflight predicates that raise
+  fail closed with `sent=True` and a constant message; the original
+  exception is kept as the cause.
 - Size limits are enforced while data arrives, on decoded bytes, for every
   hop including redirect bodies. A per-request `max_response_bytes` must be
   a positive integer and can only lower the policy limit. A whole chain can
@@ -842,13 +845,17 @@ The implementation is in `src/sciencebot/transport/`:
   properties). To change them, create a new `Transport`.
 - A fail-closed preflight check. Its `expect` predicate is required, because a
   200 alone proves reachability only. It must be a synchronous callable
-  returning a `bool`. A non-callable or async predicate is rejected before
-  anything is sent. Any other result (a coroutine, None, a number, a
-  string, a container) fails closed with `sent=True`. The transport is
-  synchronous and never awaits.
+  returning a `bool`. A non-callable or recognizably async predicate is
+  rejected before anything is sent; recognition reads only attributes
+  implemented by Python's own function, method, partial and class types, so
+  no application property, descriptor or truth test runs. Any other result
+  (a coroutine, None, a number, a string, a container) fails closed with
+  `sent=True`. The transport is synchronous and never awaits.
 - Sessions and cookies are isolated per source and profile. Within a
   source, a profile name identifies one definition, so redefining it is
-  refused.
+  refused. A session's `source` and `profile` are read-only; its
+  impersonation target is read once and both configures the backend and
+  is the value decision B is checked against.
 - Malformed URLs, ports (including port 0) and proxy URLs raise
   `PolicyViolation`.
 - `repr()` of policies, routes, profiles and responses omits proxy URLs,
@@ -885,21 +892,45 @@ The implementation is in `src/sciencebot/transport/`:
        close on a fresh connection was not resent in the tested cases.
   3. **Intermediaries** retrying upstream. The transport cannot control this.
 
-  Three per-request controls limit these. None gives exactly-once delivery
-  or processing:
-  - **`refuse_replay=True`** refuses any redirect that would resend the
-    method or body (`PolicyViolation`, `sent=True`), even on the same
-    origin, and makes every hop fresh. The HTTP version is unchanged, so it
-    works with any profile. 303, POST 301/302 → GET, and GET/HEAD redirects
-    are still followed.
-  - **`force_http1=True`** uses a fresh HTTP/1.1 connection on every hop,
-    which also removes the fresh-connection HTTP/2 resends. It changes the
-    ALPN offer, and it is refused for impersonating profiles (decision B).
-    An h2-only service may refuse it.
-  - **`follow_redirects=False`** returns the first response, a 3xx included,
-    unfollowed: one transport request per call. Use it where each hop must
-    be separately authorized and reserved, such as billed retrievals, or
-    where a 303 follow-up to a submission needs the adapter's own decision.
+  Three per-request controls limit these. Each must be an actual `bool`
+  (anything else is a `TypeError` before any other check). None gives
+  exactly-once delivery or processing, and each solves a different problem:
+  - **`refuse_replay=True`** (submission replay). Guarantees: any redirect
+    that would resend the method or body is refused (`PolicyViolation`,
+    `sent=True`), even on the same origin, and every hop uses a fresh
+    connection. Does not guarantee: a bounded number of requests (303, POST
+    301/302 → GET, and GET/HEAD redirects are still followed, even to the
+    same URL) or one wire transmission (fresh-connection HTTP/2 resends
+    remain). The HTTP version is unchanged, so it works with any profile.
+  - **`follow_redirects=False`** (application hops). Guarantees: the first
+    response, a 3xx included, is returned unfollowed, so one application
+    request per call. Does not guarantee: a fresh connection or one wire
+    transmission (a bodyless GET may reuse a connection and be resent).
+  - **`force_http1=True`** (connection protocol). Guarantees: a fresh
+    HTTP/1.1 connection on every hop, which also removes the
+    fresh-connection HTTP/2 resends. It changes the ALPN offer, and it is
+    refused for impersonating profiles (decision B). An h2-only service may
+    refuse it.
+
+  Recommended combinations, subject to decisions A and C and provider
+  requirements:
+  - **Consequential submissions on a compatible `api` profile:** all three.
+    On the tested paths this is the only combination that bounds wire
+    transmissions as well as application hops.
+  - **Billed retrievals:** `refuse_replay=True` together with
+    `follow_redirects=False`. Neither alone is enough. Together they give one
+    application hop on a fresh connection, but **cannot guarantee a single
+    HTTP/2 wire transmission**: libcurl resends a fresh HTTP/2 request after
+    REFUSED_STREAM or a GOAWAY excluding its stream, and the caller sees one
+    response. Adding `force_http1` removes that on the `api` profile only.
+  - Consequential submissions that need a 303 follow-up: disable following,
+    keep the original response and request ID, then authorize the follow-up
+    separately (recipient, credentials, cookies, cost). A failed follow-up
+    says nothing about the original submission.
+
+  Repeated transmission is not processing, and processing is not billing.
+  The transport cannot observe either; no duplicate processing or charge
+  has been demonstrated, only repeated transmission on loopback.
 
   The former `single_attempt` flag combined the first two; it was removed
   because its name overpromised and decision B rules out half of it.
@@ -921,15 +952,22 @@ The implementation is in `src/sciencebot/transport/`:
     allowance.
 
   Billed redirect hops should be separate attempts (`follow_redirects=False`),
-  or covered by a reservation for a verified bound over the whole chain.
+  or covered by a reservation for a verified bound over the whole chain. Any
+  such bound must cover every potentially chargeable execution, including
+  transport-level resends and upstream or intermediary attempts where the
+  provider may bill them. If that bound cannot be verified, the budget rule
+  applies unchanged: the step stays pending.
 
   **Operator decisions:**
   - **A. Which calls use which controls. Open.** Recommendation in the
-    [fifth revision](transport-audit-response.md#revision-after-fifth-review):
+    [sixth revision](transport-audit-response.md#revision-after-sixth-review):
     - billed or state-changing submissions on the `api` profile:
       `refuse_replay` + `force_http1` + `follow_redirects=False`, after a
       compatibility check per provider;
-    - billed retrievals: `follow_redirects=False` + `refuse_replay`.
+    - billed retrievals: `refuse_replay` and `follow_redirects=False`
+      together (not either alone), with each further hop a separate attempt
+      and reservation;
+    - never `force_http1` on impersonating profiles.
   - **B. Decided by the operator (2026-12-12): browser-profile traffic must
     not deviate from the prevalent browser fingerprint.** The purpose of
     the browser-resembling profiles is to defeat or blend into JA3/JA4
@@ -937,7 +975,9 @@ The implementation is in `src/sciencebot/transport/`:
     HTTP/1.1 changes the ALPN offer, which is part of JA4, and an
     http/1.1-only offer from a "Chrome" client is distinctive.
     - Implemented: `force_http1` raises `PolicyViolation` for impersonating
-      profiles. There is no exception path.
+      profiles. There is no exception path. Since 2026-12-13 the check uses
+      the impersonation target the backend was built with, and a session's
+      profile cannot be reassigned.
     - Browser-profile submissions may use `refuse_replay` and
       `follow_redirects`, which do not change the fingerprint.
     - They keep the fresh-connection HTTP/2 resends (REFUSED_STREAM,

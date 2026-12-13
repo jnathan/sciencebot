@@ -1445,6 +1445,11 @@ refer to that working tree. New corrections are **fixed, pending
 independent re-review**. Characterized backend behaviour and accepted risks
 are labelled as such.
 
+> Correction (2026-12-13): this round was committed and pushed as
+> `f342be7` before the sixth review. Round six renamed 8 methods, not 7.
+> Billed-retrieval advice in item 1 is superseded. See
+> [Revision after sixth review](#revision-after-sixth-review), item 9.
+
 **Method and counts:**
 - 19 new test methods were added, and 7 existing methods were renamed or
   rewritten for the new controls: `single_attempt` was removed, see item 3.
@@ -1804,6 +1809,394 @@ unrestricted URL retrieval remain.
 5. The fixture failure surfacing, and the GOAWAY last-stream-id derived
    from processing history.
 6. The budget wording in `decisions.md` against the budget rules.
+
+## Revision after sixth review
+
+Added 2026-12-13 in reply to the
+[sixth review](transport-audit-sixth-review.md) of commit `f342be7`.
+Earlier sections stay as reviewed; dated corrections are added below and in
+item 9. The review document is included unchanged in the commit with this
+revision. Line numbers refer to that commit. New changes are **fixed,
+pending independent re-review**. Characterized backend behaviour and
+accepted risks are labelled as such.
+
+**Evidence labels used below:**
+- *reproduced:* I re-ran the reviewer's case on loopback before changing
+  anything;
+- *reasoning:* an implementation argument, not separately tested;
+- *assumption:* not verified.
+
+**Method and counts:**
+- Baseline at `f342be7`: `.venv/bin/python -B -m unittest discover -s tests
+  -t . -v`, **162 tests, OK**, 92.7 s.
+- Reproduction, before any change: one scratch probe (synthetic markers,
+  loopback, mocked backend call) reproduced findings 1–5. Results: a
+  reassigned profile let an HTTP/1.1 override reach the backend with
+  `chrome146` impersonation; a flip-flopping truth value was dispatched; the
+  string `"false"` *followed* redirects; the two metaclass cases surfaced
+  with `sent=False`; a sink exception with a raising metaclass `__name__`
+  **escaped `_emit` and replaced a successful result** (the review reported
+  this one by inspection); `__code__` was read twice; a raising `__class__`
+  property aborted before dispatch; a responder `OSError` was hidden.
+- New tests: **25 methods**, all in `SixthReviewTests`. One existing
+  method was rewritten in place (item 6). None removed or renamed.
+- Pre-fix run of the 25 new methods against `f342be7`: **85 failing
+  subtests** (65 failures, 20 errors, counted per subtest by the runner)
+  in **13 methods**. The other 12 passed before the fix, as expected:
+  - characterization: the warmed-retrieval, fresh-retrieval and
+    backend-Expect tests;
+  - guarantees that already held: `force_http1` with both retrieval
+    controls, the fresh-connection/one-hop test, the decision-B
+    every-combination refusal, protocol selection, nested transport
+    errors, descriptor binding, synchronous forms, disconnect tolerance,
+    and the unsolicited 417.
+
+  The rewritten same-URL test also passed before the fix, because it
+  corrects the test, not the code.
+- After: **187 tests pass** (162 + 25), 0 skips; `git diff --check` clean.
+  Sequential repeats and cleanup results are under "Verification" below.
+
+### 1. Decision B and mutable session identity: agreed, fixed
+
+**Root cause** (reproduced). `TransportSession.profile` was a plain
+attribute. The backend was built from `profile.impersonate` once, but the
+decision-B check read the *current* attribute, so a reassigned profile and
+the backend disagreed. The controls were then converted with `bool()`, a
+second evaluation of any user-supplied truth value, and `"false"` is
+truthy.
+
+**Changes:**
+- `source` and `profile` are read-only properties (client.py:483, 487).
+  The impersonation target is read **once** in `__init__` (client.py:452),
+  required to be a `str` or `None`, stored, passed to the backend, and is
+  the value the decision-B guard checks (client.py:586). `Transport.session`
+  and `TransportSession` refuse non-`TransportProfile` values with
+  `TypeError` (client.py:334, 452).
+- `_Controls.__post_init__` (client.py:258) requires `type(value) is bool`
+  for all three controls. `request()` builds `_Controls` **first**
+  (client.py:566), before header, destination or decision-B checks, so a
+  non-`bool` is a `TypeError` and no truth value is ever evaluated.
+- No exception switch was added; decision B is unchanged.
+
+**Tests:** `test_session_identity_cannot_be_reassigned`,
+`test_session_profile_must_be_a_transport_profile`,
+`test_request_controls_require_exact_booleans` (7 invalid values × 3
+controls × 2 profiles, also against a disallowed-scheme URL to show the
+order), `test_control_truth_values_are_never_evaluated` (changing and
+raising truth values; evaluation count 0),
+`test_decision_b_refusal_is_before_dispatch_for_every_combination`
+(`sent=False`, backend call mocked and asserted unused),
+`test_valid_control_combinations_keep_protocol_selection` (all 12 valid
+combinations; `h2` except API with `force_http1`).
+
+**Behaviour change:** callers passing `0`, `1` or `None` for a control now
+get `TypeError`. No caller in the repository does. *Reasoning:* this is
+the annotated API; accepting truthy values silently was the defect.
+
+**Residual:** private attributes (`_impersonate`, `_curl`) can still be
+changed by code that reaches into them; that is outside the API and not
+defended against. Local ALPN selection is all that is tested; no
+fingerprint was measured.
+
+### 2. Billed retrieval guidance: agreed, documentation and tests
+
+**Root cause.** Fifth revision item 1 said to use `refuse_replay` *or*
+`follow_redirects=False` for billed retrievals, while item 8 and
+`decisions.md` recommended both. The review's loopback results are
+consistent with the code: the controls address different paths.
+
+**What each control guarantees and does not** (now in
+`TransportSession.request` and `decisions.md`):
+- `refuse_replay=True`: refuses method/body-resending redirects; fresh
+  connection on every hop. Does not bound requests (GET/HEAD redirects are
+  followed) or wire transmissions (fresh HTTP/2 resends).
+- `follow_redirects=False`: one application request per call. Does not
+  make the connection fresh, so a bodyless GET can still be resent after a
+  reused connection fails; does not bound wire transmissions.
+- `force_http1=True`: fresh HTTP/1.1; removes the fresh HTTP/2 resends.
+  Refused on impersonating profiles (decision B).
+
+**Recommendations, subject to decisions A and C and provider
+requirements:**
+- consequential submissions on a compatible API profile: all three;
+- billed retrievals: `refuse_replay=True` **and** `follow_redirects=False`;
+  neither alone. Together they bound application hops to one on a fresh
+  connection but **cannot guarantee a single HTTP/2 wire transmission**:
+  REFUSED_STREAM or a GOAWAY excluding the stream is resent by libcurl.
+
+Repeated transmission is distinguished from processing and billing
+throughout. The fixture processes nothing; **no duplicate processing or
+charge is claimed**.
+
+**Budget text** (`decisions.md`, "Shared transport backend"): a whole-chain
+reservation must cover every potentially chargeable execution, including
+transport resends and upstream or intermediary attempts where the provider
+may bill them. If that bound cannot be verified, the step stays pending,
+as the budget rules already require. Pending-reservation, saved-result and
+replacement rules are unchanged. No default was changed.
+
+**Tests** (characterization = backend behaviour, not our guarantee):
+- `test_characterize_warmed_retrieval_without_following_is_resent`:
+  both profiles × covering GOAWAY, GOAWAY below, plain close; 200 with
+  trace `[(0,1), (0,3), (1,1)]`.
+- `test_characterize_fresh_retrieval_with_both_controls`: both profiles;
+  REFUSED_STREAM and GOAWAY below are resent (200, two transmissions);
+  covering GOAWAY and plain close are not (`sent=True` error, one).
+- `test_force_http1_with_both_retrieval_controls_transmits_once` (API, all
+  four modes; one HTTP/1.1 transmission, `sent=True`).
+- Guarantee: `test_retrieval_controls_use_a_fresh_connection_and_one_hop`
+  (new connection, 302 returned unfollowed).
+- Existing: `test_refuse_replay_on_browser_profile_leaves_http2_resend_paths`
+  (Chrome, submissions).
+
+**Residual:** as in the Retrans. row. Untested: HTTP/3, TLS early data,
+remote proxies, real provider settlement.
+
+### 3. Preflight and sink diagnostics: agreed, fixed
+
+**Root cause** (reproduced). Diagnostic strings were built from
+`type(x).__name__`, which a metaclass can override with a property that
+raises or returns an object whose formatting raises. In preflight, the
+exception-name lookup ran inside the `except` handler and the result-name
+formatting ran outside the guard, so a `TransportError` with `sent=False`
+escaped. In `_emit`, the lookup ran in the `except` clause, so the hook's
+exception **escaped `_emit` and replaced a successful response**; this was
+reported by inspection and is now reproduced.
+
+**Changes:**
+- Preflight messages are constant (client.py:365, 388 and the invalid
+  result branch): `preflight request failed`, `preflight check raised an
+  exception`, `preflight check returned a result that is not bool` (it keeps the
+  wording an existing fourth-review test asserts). No application
+  object's type name, `repr` or `str` is computed. `raise … from exc` keeps
+  the cause, which is how callers get detail. Exact `bool` checking and
+  direct-coroutine cleanup are unchanged.
+- `_emit` names the class through `_real_type_name` (client.py:199), which
+  calls `type.__dict__["__name__"].__get__` directly. *Reasoning:* that
+  descriptor reads the name the interpreter stores, so a metaclass
+  property is never consulted, and the value is a plain `str`. Any failure
+  falls back to a constant.
+- Unchanged: process-control exceptions propagate; warning failures are
+  swallowed.
+
+**Tests:** `test_preflight_exception_with_hostile_metaclass_reports_sent`,
+`test_preflight_result_with_hostile_metaclass_reports_sent`,
+`test_preflight_nested_transport_errors_cannot_lower_sent`
+(`TransportError`, `PolicyViolation`, `RouteUnavailable`,
+`DeadlineExceeded` with `sent=False`; cause identity; no secret or query
+marker in the message), `test_preflight_messages_are_constant`,
+`test_sink_failure_with_hostile_metaclass_keeps_outcome` (both
+metaclasses, warnings as errors on and off; success and primary
+`ResponseTooLarge` both kept).
+
+**Residual:** callers that format the chained cause themselves can still
+trigger application hooks; that is outside the transport.
+
+### 4. Static async detection: agreed, fixed with a stated contract
+
+**Root cause** (reproduced). `inspect.iscoroutinefunction(target)` was
+given the original object. For non-functions its helpers call `isinstance`
+(which reads `__class__`) and `getattr` (properties, `__getattr__`).
+
+**Change** (client.py:147–196). `_is_async_callable` inspects only objects
+of these **exact** types, each through attributes implemented by the type
+itself:
+- `functools.partial` → `.func`; bound `MethodType` → `.__func__`
+  (repeated);
+- `FunctionType` → `__code__.co_flags` and the
+  `markcoroutinefunction` marker;
+- anything else: `__call__` is read from the class dictionaries along
+  `type(target).__mro__`, using `type`'s own `__mro__` and `__dict__`
+  descriptors (so metaclass hooks are bypassed). A plain function,
+  `staticmethod`, `classmethod`, partial or bound method found there is
+  classified; any other descriptor counts as not async.
+
+No instance attribute, property, `__class__`, `__getattr__` or descriptor
+`__get__` runs, and nothing is truth-tested. Newly detected before
+dispatch: an async `staticmethod` used as `__call__`, and a `MethodType`
+wrapping an async callable instance.
+
+**Contract and limits** (in the docstrings): detection is best-effort and
+static. Not detected: synchronous wrappers around async code
+(`functools.wraps`) and `__call__` supplied by a custom descriptor; both
+are caught by the exact-`bool` result check after dispatch, with
+`sent=True`. *Assumption:* a class dictionary with non-`str` keys that
+override `__eq__` could run code during the `"__call__"` lookup; Python
+does not create such dictionaries for ordinary class statements, and I
+did not test it.
+
+**Tests:** `test_async_detection_does_not_run_instance_hooks` (`__code__`
+property, raising `__class__` property, `__getattr__`, `__getattribute__`;
+no reads, each predicate dispatched once and passes),
+`test_async_detection_does_not_bind_call_descriptors` (bound once, after
+dispatch), `test_async_detection_rejects_recognizable_async_forms` (7
+forms, including the async metaclass `__call__`),
+`test_async_detection_accepts_synchronous_forms` (9 forms, including
+partials, a static `__call__` and the builtin `bool`; no "never awaited"
+warning).
+
+### 5. Fixture callback OSError: agreed, fixed
+
+**Root cause** (reproduced). The handler's `except OSError` also covered
+the responder or action callback, so a callback `OSError` looked like a
+disconnect.
+
+**Change** (servers.py:367, 457, 463, 613, 628). `_call_back` runs the
+callback and turns any `Exception` from it into a `FixtureError` chained
+to the original. Handlers catch `FixtureError` first and record it; `close()`
+raises `AssertionError` for it. `OSError` outside the callback is still
+treated as an expected network event. `H2Server._decide` also refuses
+non-`str` actions.
+
+**Tests:** `test_scripted_fixture_surfaces_callback_failures` and
+`test_h2_fixture_surfaces_callback_failures` (`RuntimeError`, `OSError`,
+`ConnectionResetError`, and an invalid result each; no leaked thread or
+socket), `test_fixtures_tolerate_client_disconnects_and_shutdown` (a client
+closing mid-request, a partial TLS ClientHello, idle connections at
+`close()`; no failure, no leak). The GOAWAY processing-history model is
+unchanged.
+
+### 6. Same-URL redirect test and Expect: agreed, fixed
+
+**Same-URL test.** `test_refuse_replay_still_follows_retrieval_redirect_to_same_url`
+now uses a `ScriptedServer` that answers only the first request with
+`307 Location: /same`. For GET and HEAD it asserts two requests to
+`/same` with `refuse_replay=True`, and one request with a 307 returned
+when `follow_redirects=False` is added. The 303 behaviour is unchanged:
+a bodyless follow-up is consistent with `refuse_replay`; consequential
+workflows needing separate authorization should disable following.
+
+**Expect**, three cases distinguished:
+- automatic: `test_backend_blanks_expect_for_large_bodies` (existing);
+- caller-supplied: `Expect` is now **reserved** (credentials.py:30), so
+  callers and profiles get `PolicyViolation` before dispatch with
+  `sent=False` (`test_caller_expect_header_is_refused`). *Reproduced:*
+  before this change curl_cffi silently dropped a caller's `Expect`
+  (`test_characterize_backend_drops_caller_expect` keeps that as a
+  tripwire), so the transport relied on a backend detail;
+- 417: with no `Expect` on the wire, an unsolicited 417 is returned once
+  as a normal response (`test_unsolicited_417_is_returned_without_a_resend`).
+  libcurl's resend after a 417 to a request that *carried* `Expect` was not
+  observed, because the header never reaches the wire.
+
+Positive and zero `REQUEST_SIZE` tripwires are unchanged.
+
+### 7. Decisions A, B and C; retained controls
+
+**A: open.** Recommendation:
+- consequential API submissions: `refuse_replay=True`, `force_http1=True`,
+  `follow_redirects=False`, after a compatibility check per provider;
+- billed retrievals: `refuse_replay=True` and `follow_redirects=False`
+  together, each further hop a separate attempt and reservation;
+- never `force_http1` on impersonating profiles.
+
+*Rationale:* the smallest combination that bounds what the transport
+controls. *Consequences:* HTTP/1.1 for API submissions, an extra handshake
+for billed GETs, redirects handled by adapters, h2-only providers fail
+closed. *Open questions:* which providers are h2-only; whether any
+provider bills redirect hops or upstream retries. *Implementation:* set by
+provider adapters (deferred), not as transport defaults.
+
+**C: open.** Recommendation unchanged: provider idempotency keyed on the
+durable attempt ID, within the provider's verified window, plus
+reconciliation of every billed attempt; recover by request ID and pause on
+ambiguity where no guarantee exists. *Rationale:* idempotency prevents
+duplicates, reconciliation only detects them. *Consequences:* adapters
+need per-provider key handling and billing exports. *Open questions:*
+which providers offer a guarantee and for how long. No provider behaviour
+was verified.
+
+**B: decided by the operator, preserved.** Now bound to the backend
+configuration (item 1). Under B, browser-profile requests keep the fresh
+HTTP/2 resend paths.
+
+Neither A nor C is recorded as approved. Their being open does not block
+this remediation.
+
+**Retained controls** (reasoning plus the full suite): redirect credential
+handling, body headers, CA selection, delivery classification, deadlines,
+`Response.late`, rate limiting, policy immutability, size limits,
+secret-safe diagnostics and backend tripwires are unchanged; all earlier
+tests pass. **H2** (credential authorization) and **H3** (resolved-address
+enforcement) remain **open**. Nothing here authorizes authenticated live
+integrations or unrestricted retrieval.
+
+### 8. Verification
+
+Environment: Python 3.14, curl_cffi 0.17.1 with libcurl
+8.23.0-IMPERSONATE. Only loopback servers, a local proxy, temporary
+self-signed certificates, synthetic markers and mocked backend calls. No
+live providers, external proxies, real credentials, fingerprint services
+or paid requests. **No overlap:** each run and probe started after the
+previous one finished.
+
+```
+Run                                  Tests  Fail  Err  Skip  Seconds
+Baseline full suite (f342be7)          162     0    0     0     92.7
+SixthReviewTests, pre-fix               26   65*  20*     0     16.6
+Full suite, first post-fix run         187   10*    0     0    109.0
+Full suite, final                      187     0    0     0    109.9
+Sensitive selection, run 1             108     0    0     0     73.7
+Sensitive selection, run 2             108     0    0     0     72.2
+Sensitive selection, run 3             108     0    0     0     74.7
+* per-subtest counts
+```
+
+- The first post-fix run failed 10 subtests of one existing test,
+  `test_preflight_requires_a_boolean_result`, which asserts that the
+  message contains "not bool". The constant message was reworded to
+  `preflight check returned a result that is not bool`. The assertion
+  was not changed.
+- Full-suite command: `.venv/bin/python -B -m unittest discover -s tests
+  -t . -v`. `git diff --check` was clean.
+- **Sensitive selection** (108 methods), from a scratch runner in one
+  process:
+  - all of `SecondReviewTests` through `SixthReviewTests`, and
+    `RateLimiterTests`;
+  - the `DirectRouteTests` and `ProxyRouteTests` methods whose names match
+    `tls|ca_|deadline|timeout|concurrent`.
+- **Cleanup:** after each repeat, garbage was collected with all warnings
+  recorded. Threads went 1 → 1 and socket descriptors 0 → 0, with 0
+  unawaited-coroutine warnings. Every fixture-based test also asserts
+  `leaked_threads == open_connections == 0` on its own fixtures.
+- **Not repeated this round:** mutation testing and the 10-run repetition.
+  Instead, the pre-fix run above shows that each new regression test fails
+  against `f342be7`.
+
+### 9. Documentation corrections
+
+- **Round-six renames.** The fifth revision said 7 methods were renamed or
+  rewritten. `git diff d597e31 f342be7 -- tests` shows 27 method
+  definitions added and 8 removed: 19 net additions and **8** renames (all
+  8 `test_single_attempt_*` methods). The reviewer is correct.
+- **Commit status.** The fifth revision's opening paragraph, the status
+  table and the handoff called round six uncommitted. It was committed as
+  `f342be7` before the sixth review. The table and handoff are updated; the
+  fifth revision keeps its text, corrected here.
+- **Same-URL test.** The fifth revision's item 2 describes a test that in
+  fact redirected to `/ok`. Corrected in item 6.
+- **Billed retrievals.** The fifth revision's item 1 residual-risk advice
+  ("use `refuse_replay` or `follow_redirects=False`") is superseded by item
+  2 here: both together, and no single-wire-transmission guarantee.
+- **Unconditional claims** narrowed by the sixth review: "no application
+  descriptor runs" during async inspection (fifth revision item 5) was
+  false for instance attributes; "no exception from [the post-response
+  step] can surface with a default sent=False" (client.py comment) was
+  false for metaclass name hooks; decision B "no exception path" held only
+  for unchanged sessions. All three are fixed in items 1, 3 and 4.
+- The historical repeat and mutation counts in earlier revisions remain
+  author reports, not independently reproduced.
+
+### For independent re-review
+
+1. Session identity and exact-`bool` controls; decision B against the
+   backend configuration.
+2. The billed-retrieval guidance and the characterization tests' scope.
+3. Constant preflight messages and `_real_type_name` in `_emit`.
+4. `_is_async_callable`'s static contract and stated limits.
+5. Fixture callback failure separation.
+6. The same-URL test, the `Expect` reservation and the 417 test.
+7. Recommendations for A and C; the status table.
 
 ## References
 

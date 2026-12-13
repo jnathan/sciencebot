@@ -20,8 +20,15 @@ from .policy import origin_of
 _FIELD_NAME = re.compile(r"[!#$%&'*+\-.^_`|~0-9A-Za-z]+\Z")
 _FIELD_VALUE = re.compile(r"[^\x00-\x08\x0a-\x1f\x7f]*\Z")
 
-# Routing and framing fields belong to the backend.
-RESERVED_HEADERS = frozenset({"host", "content-length", "transfer-encoding", "connection"})
+# Routing and framing fields belong to the backend. Expect is included
+# because it changes when and whether a body is sent, and an HTTP client may
+# answer a 417 by sending the request again without it. curl_cffi 0.17.1
+# blanks a supplied Expect itself (characterized by a test, not relied on);
+# libcurl's own 417 handling was not observed, since the header never
+# reached the wire.
+RESERVED_HEADERS = frozenset(
+    {"host", "content-length", "transfer-encoding", "connection", "expect"}
+)
 
 # Header names that carry credentials or session state. Callers may not pass
 # them directly; they must be bound to an origin through a Credential.

@@ -364,6 +364,16 @@ class FixtureError(Exception):
     opposed to an expected network event such as a peer closing."""
 
 
+def _call_back(name: str, callback, *args):
+    """Run a test-supplied callback. Any exception it raises, OSError
+    included, becomes a FixtureError chained to the original, so the handler's
+    socket-error handling cannot mistake it for a peer disconnect."""
+    try:
+        return callback(*args)
+    except Exception as exc:  # noqa: BLE001 - re-raised as a fixture failure
+        raise FixtureError(f"{name} raised {type(exc).__name__}: {exc}") from exc
+
+
 def _raise_failures(fixture) -> None:
     """Called at the end of close(): make handler failures visible to the
     test runner instead of letting them look like intentional disconnects."""
@@ -385,7 +395,10 @@ class ScriptedServer:
 
     `connections` counts accepted connections, so a test can detect
     unexpected ones. close() stops accepting, shuts every connection down
-    and joins every handler thread; read the records after close().
+    and joins every handler thread; read the records after close(). It then
+    raises AssertionError if `respond` raised (OSError included) or returned
+    something other than bytes or None. Socket errors outside the callback
+    are expected network events.
     """
 
     OK = b"HTTP/1.1 200 OK\r\nContent-Length: 2\r\n\r\nok"
@@ -439,14 +452,19 @@ class ScriptedServer:
                         request.update(conn=index, seq=len(self.requests))
                         earlier = list(self.requests)
                         self.requests.append(request)
-                    reply = self._respond(request, earlier) if request["complete"] else None
+                    if not request["complete"]:
+                        return
+                    reply = _call_back("respond", self._respond, request, earlier)
                     if reply is None:
                         return
                     if not isinstance(reply, bytes):
                         raise FixtureError(f"respond returned {type(reply).__name__}")
                     conn.sendall(reply)
+            except FixtureError as exc:  # surfaced by close()
+                with self._lock:
+                    self.failures.append(f"{type(exc).__name__}: {exc}")
             except OSError:
-                return  # expected: peer closed, or close() shut the socket down
+                return  # expected: socket I/O after the peer closed, or close()
             except Exception as exc:  # noqa: BLE001 - surfaced by close()
                 with self._lock:
                     self.failures.append(f"{type(exc).__name__}: {exc}")
@@ -527,7 +545,8 @@ class H2Server:
     close() shuts down every accepted socket, including those still in the
     TLS handshake, joins every handler thread, and reports leaked_threads and
     open_connections. It then raises AssertionError if any handler failed
-    for a reason other than an expected network event.
+    for a reason other than an expected network event. Any exception raised
+    by `action` (OSError included) counts as a failure, not a network event.
     """
 
     ACTIONS = frozenset({"ok", "refuse", "refuse-close", "goaway-below", "goaway-equal", "close"})
@@ -591,8 +610,8 @@ class H2Server:
             return record, list(self.streams)
 
     def _decide(self, record: dict, done: list[dict]) -> str:
-        action = self._action(record, done)
-        if action not in self.ACTIONS:
+        action = _call_back("action", self._action, record, done)
+        if type(action) is not str or action not in self.ACTIONS:
             raise FixtureError(f"unknown action {action!r}")
         return action
 
@@ -606,8 +625,11 @@ class H2Server:
                 self._serve_h2(conn, index)
             else:
                 self._serve_h1(conn, index)
+        except FixtureError as exc:  # surfaced by close()
+            with self._lock:
+                self.failures.append(f"{type(exc).__name__}: {exc}")
         except OSError:
-            pass  # expected: peer closed, handshake aborted, or close() shut it down
+            pass  # expected: socket or TLS I/O after the peer closed, or close()
         except Exception as exc:  # noqa: BLE001 - surfaced by close()
             with self._lock:
                 self.failures.append(f"{type(exc).__name__}: {exc}")

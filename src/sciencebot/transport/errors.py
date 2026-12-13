@@ -17,13 +17,15 @@ distinct ways. Only the first is a retry by the workflow:
       HTTP/1.1 keep-alive, and on HTTP/2 when the server sent a GOAWAY
       covering the stream, a GOAWAY below it, or just closed. Only bodyless
       GET, HEAD and OPTIONS reuse connections; `refuse_replay` or
-      `force_http1` makes every hop fresh.
+      `force_http1` makes every hop fresh. `follow_redirects=False` does not.
   (b) on a fresh HTTP/2 connection, REFUSED_STREAM or a GOAWAY whose
       last-stream-id is below the stream. RFC 9113 (§8.7, §6.8) says the
       server did not process those. A covering GOAWAY or a plain close on a
       fresh connection was not resent in the tested cases.
   `force_http1=True` removes (b). It is refused for impersonating profiles
-  (decision B), so browser-profile requests keep (b).
+  (decision B), so browser-profile requests keep (b). So do API requests
+  using `refuse_replay=True` and `follow_redirects=False` without
+  `force_http1`: those two bound application hops, not wire transmissions.
 - Intermediaries: a proxy or gateway may retry upstream; not controllable.
 Repeated transmission is not duplicate processing. A GOAWAY at or above the
 stream means it may have been processed. Nothing here provides exactly-once
