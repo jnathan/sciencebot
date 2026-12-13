@@ -1073,6 +1073,10 @@ pending independent re-review**, and nothing is marked resolved because
 its documentation was narrowed. Line numbers refer to the uncommitted
 working tree on top of `2c5b204`.
 
+> **Corrected 2026-12-12 (fifth review):** this round was committed as
+> `d597e31`, and line numbers match that commit. See the
+> [fifth revision](#revision-after-fifth-review).
+
 **Terms used below:**
 - *workflow retry*: an explicit new call by Sciencebot.
 - *application-followed redirect*: the transport following a redirect
@@ -1092,6 +1096,21 @@ both old and new code: GOAWAY characterization, fixture behaviour, backend
 pins, and checks of retained behaviour. All 10 code and fixture fixes were
 mutation-tested and caught. One fixture check initially missed its
 mutation and was strengthened; see item 4.
+
+> **Corrected 2026-12-12 (fifth review):** "27 of the 37 new tests" is
+> wrong. The round added **17 test methods** (126 → 143). The pre-fix run
+> executed 42 methods (the second, third and fourth review classes) and
+> reported `failures=27, errors=2`. Those counts are per subtest, from only
+> 4 of the 17 new methods:
+> - `test_single_attempt_refuses_body_preserving_redirect` (8 subtests);
+> - `test_single_attempt_refuses_method_preserving_redirect_without_body`
+>   (4 subtests);
+> - `test_preflight_rejects_async_predicates_before_dispatch`;
+> - `test_preflight_requires_a_boolean_result`.
+>
+> "37" came from my own arithmetic and corresponds to no count; "the other
+> 10" is equally unfounded. The 13 other new methods were
+> characterization, fixture or tripwire tests that pass either way.
 
 **Results:**
 - Before: 126 tests pass at `2c5b204`.
@@ -1178,6 +1197,11 @@ single_attempt + GOAWAY below    one transmission over HTTP/1.1; sent=True
 single_attempt + REFUSED close   one transmission over HTTP/1.1; sent=True
 ```
 
+> **Corrected 2026-12-12 (fifth review):** these were all fresh-connection
+> POSTs. On a *reused* HTTP/2 connection, a request answered with a covering
+> GOAWAY (or a plain close) was resent. "libcurl's behaviour matches" below
+> therefore holds only for fresh connections. See the fifth revision, item 1.
+
 **Protocol.** RFC 9113 §6.8: streams with identifiers above the last-stream-id
 in a GOAWAY "were not processed" and can be retried. Streams at or below it
 might have been processed. §8.7 says the same of REFUSED_STREAM. libcurl's
@@ -1229,7 +1253,9 @@ returning 1, `"yes"`, `[1]` or an awaitable also passed.
   object, or an object whose `__bool__` raises, raises `RouteUnavailable`
   with `sent=True`. The message names only the result type. `__bool__` is
   never called.
-- A returned coroutine is closed without running (`_discard_awaitable`), so
+- *(Narrowed 2026-12-12 by the fifth review: this applies only to a
+  coroutine returned directly; see the fifth revision, item 5.)* A returned
+  coroutine is closed without running (`_discard_awaitable`), so
   its body does not run and Python does not warn.
 - The behaviour for raising predicates is kept: `sent=True`, cause chained,
   and `KeyboardInterrupt` propagates. No async machinery was added.
@@ -1307,6 +1333,14 @@ These are unchanged:
 - guarded handle setup.
 
 ### 6. Operator decisions and duplicate-processing protection
+
+> **Corrected 2026-12-12 (fifth review):** this item described keeping the
+> reservation as the only treatment of an ambiguous outcome. The budget
+> rules make holding the reservation the *default*. The alternative, release
+> while showing the possible charge, may be selected per attempt. Neither
+> authorizes a retry. Its recommendation for decision A, "every billed or
+> state-changing call", also assumed `single_attempt` bounded billed
+> retrievals, which it does not. See the fifth revision, items 2 and 8.
 
 **Correction to my third revision.** It said `single_attempt` costs "one
 extra connection setup per call". That is wrong, as the auditor noted: POST
@@ -1398,6 +1432,378 @@ integrations and unrestricted URL retrieval remain.
    a faithful test of RFC 9113 §6.8.
 4. The backend tripwire tests, as the guard on curl_cffi internals.
 5. Whether the residual-risk row now states the open risks accurately.
+
+## Revision after fifth review
+
+Added 2026-12-12 in reply to the
+[fifth review](transport-audit-fifth-review.md) of commit `d597e31`.
+Earlier sections are kept as reviewed, with dated corrections added where
+the fifth review disproved them.
+
+The changes below are uncommitted, on top of `d597e31`, and line numbers
+refer to that working tree. New corrections are **fixed, pending
+independent re-review**. Characterized backend behaviour and accepted risks
+are labelled as such.
+
+**Method and counts:**
+- 19 new test methods were added, and 7 existing methods were renamed or
+  rewritten for the new controls: `single_attempt` was removed, see item 3.
+- Pre-fix run, the four review classes, 61 methods: **19 methods failed.**
+  - 13 failed only because the new parameters did not exist yet.
+  - 6 failed on the defects: a `__class__` property hiding delivery; a
+    disguised awaitable's `close()` being called; two async-callable kinds
+    dispatched; a body resent on a reused connection; `single_attempt`
+    still accepted.
+  - The runner counted `failures=3, errors=55`, per subtest.
+- Characterization, fixture and tripwire tests passed before and after.
+- After: **162 tests pass** (143 before, at `d597e31`), with 0 skips, and
+  `git diff --check` is clean.
+- **Mutation testing**, 14 mutations, each removing one fix in a scratch
+  copy, run against the four review classes. All were detected:
+  - removing the replay guard: by the two redirect-refusal tests;
+  - no fresh connection under `refuse_replay`: by
+    `test_refuse_replay_prevents_reused_connection_resend` and
+    `test_refuse_replay_disables_reconnect_for_safe_methods`;
+  - no fresh connection for requests with a body: by
+    `test_request_with_a_body_never_reuses_a_connection`;
+  - no decision-B refusal: by
+    `test_force_http1_is_refused_for_impersonating_profiles`;
+  - no HTTP/1.1 override: by both `force_http1` transmission tests;
+  - ignoring `follow_redirects`: by
+    `test_follow_redirects_false_returns_the_redirect_unfollowed`;
+  - narrowing the predicate guard to `ValueError`: by the third-round
+    raising-predicate test;
+  - the non-exact coroutine check: by the disguised-awaitable test;
+  - no partial unwrap, or no async-generator `__call__` check: by the
+    early-rejection test;
+  - no fixture action validation, or no failure reporting in either
+    fixture: by the two fixture-failure tests;
+  - no GOAWAY processing history: by the reused-connection
+    characterization.
+- **Repetition:** 81 test methods (the four review classes, the
+  rate-limiter tests, and the direct-route deadline, timeout, concurrency
+  and TLS tests) were run **10 times sequentially, with no overlap:** 10
+  passed, 0 failed, 0 skipped, 558 s in all.
+- **Leak check:** the full suite, run in one process with all warnings
+  recorded, left no non-main threads and no sockets except the harness's
+  standard input, and produced 0 unawaited-coroutine warnings.
+
+### 1. Resend after a covering GOAWAY on a reused connection: accepted, characterized
+
+**Reproduction**, both profiles. A GET warmed the connection (stream 1).
+The next request on stream 3 was answered with GOAWAY covering the stream
+(last ID 3), GOAWAY below it (last ID 1), or a **plain close with no
+GOAWAY**. For both a GET and an OPTIONS with a body, **all three** were
+resent on a new connection (connection 1, stream 1), and the caller saw 200.
+
+Controls on a *fresh* connection (POST or OPTIONS with a body, stream 1):
+- the covering GOAWAY and the plain close were **not** resent (`sent=True`
+  error);
+- only the GOAWAY below the stream was resent.
+
+**Interpretation, limited to what the trace shows.** Since a plain close on
+a reused connection also triggers the resend, the resend does not depend on
+the GOAWAY. The trace is consistent with libcurl's handling of a reused
+connection that fails before a response. I cannot tell from the wire which
+internal branch ran, or when libcurl read the frame.
+
+RFC 9113 §6.8 permits retrying streams above the last-stream-id. For a
+stream at or below it, processing was *possible*. So on a reused connection
+the resent stream may already have been processed, and that is **possible
+duplicate processing**. The fixture executes nothing, so no duplicate was
+demonstrated.
+
+**Changes:**
+- **Requests with a body never reuse a connection** (client.py:631). Under
+  the old rule an OPTIONS with a body was resent with its body.
+- `refuse_replay` and `force_http1` make every hop fresh, which removes
+  this path for the requests that use them.
+- The unconditional claim that a covering GOAWAY is never retried is
+  corrected in `errors.py`, `client.py:74–89`, `decisions.md`, and by a
+  dated note in the fourth revision.
+
+**Tests:**
+- `test_reused_http2_connection_resends_after_goaway_or_close`:
+  characterization, both profiles, three modes. It asserts the exact trace
+  and the GOAWAY last-stream-id sent.
+- `test_fresh_http2_connection_is_not_resent_after_covering_goaway_or_close`:
+  control.
+- `test_request_with_a_body_never_reuses_a_connection`: regression.
+- `test_refuse_replay_prevents_reused_connection_resend`.
+
+**Residual risk.** A bodyless GET, HEAD or OPTIONS without these controls
+can still be resent after a reused connection fails. That is acceptable for
+free retrieval. For billed retrieval, use `refuse_replay` or
+`follow_redirects=False` (item 2).
+
+### 2. `single_attempt` limited submissions, not billed retrievals: accepted
+
+**Reproduction.** `test_refuse_replay_still_follows_retrieval_redirect_to_same_url`:
+a GET or HEAD redirected by 307 to its own URL is sent twice, by design.
+
+**Assessment.** The name `single_attempt` overpromised. It did not limit
+requests, did not cover the reused-connection path for every request, and
+could not be applied to browser profiles under decision B.
+
+**Change:** it is replaced by three controls with narrow names. They are
+listed in item 3; `follow_redirects=False` is the new one for this
+finding. It returns the first response, a 3xx included, unfollowed, so a
+call makes exactly one transport-level request. libcurl's connection-level
+resends still apply, and `refuse_replay` or `force_http1` limit those.
+
+**Where policy belongs.** The transport provides the mechanism. Which
+operations need it is for the provider adapter and the approved plan.
+Billed retrievals should use `follow_redirects=False`, and the adapter
+should treat any further hop as a separately authorized and reserved
+request. The alternative is a reservation covering a verified upper bound
+for the whole chain, `(max_redirects + 1) ×` the per-hop price.
+
+**303 after a POST** stays allowed under `refuse_replay`, because it does
+not resend the submission. For consequential calls, the follow-up GET may
+reach an origin with its own credentials (audit H2 is open), cookies or
+charges. So the recommendation for consequential submissions is
+`follow_redirects=False`: the adapter then records the provider request ID
+from the 303 response before deciding on a follow-up. A failed follow-up
+says nothing about whether the original submission succeeded.
+
+**Tests:**
+- `test_follow_redirects_false_returns_the_redirect_unfollowed`: GET, HEAD
+  and POST × 301, 302, 303, 307 and 308, each asserting one request.
+- `test_refuse_replay_still_follows_retrieval_redirect_to_same_url`.
+
+### 3. Separating the controls; decision B: accepted
+
+**Decision B** (`decisions.md`): browser-profile traffic must not deviate
+from the prevalent browser fingerprint. The documents disagreed. The
+handoff I wrote said the HTTP/1.1 override would be refused "unless it is
+explicitly allowed", but the decision text contains no exception. That
+wording was mine, not the operator's. **There is no exception:** the
+handoff is corrected, and the code provides no override.
+
+**Change** (client.py:189, 413, 469, 537, 561, 631, 655). `single_attempt`
+is removed; passing it is now a `TypeError`. It is replaced by:
+- **`refuse_replay`**: refuses a redirect that would resend the method or
+  body, and makes every hop fresh. The HTTP version is unchanged, so it can
+  be used with any profile.
+- **`force_http1`**: fresh HTTP/1.1 on every hop. With an impersonating
+  profile it raises `PolicyViolation` before dispatch, with `sent=False`.
+- **`follow_redirects`**: see item 2.
+
+Existing protection is kept. `refuse_replay=True` plus `force_http1=True`
+reproduces the old `single_attempt` for the `api` profile. No production
+caller used `single_attempt`. The removal is loud, a `TypeError`, not
+silent.
+
+**Residual risk under decision B:**
+- Browser-profile submissions keep HTTP/2, so libcurl's REFUSED_STREAM and
+  GOAWAY-below resends remain. RFC 9113 says the server did not process
+  those.
+- A server that ignores those semantics could process twice.
+- `test_refuse_replay_on_browser_profile_leaves_http2_resend_paths`
+  documents this.
+
+Consequential browser-profile submissions therefore need provider
+idempotency or reconciliation (decision C). Today's plan has none. No
+live-site fingerprint testing was done.
+
+**Tests:**
+- `test_force_http1_is_refused_for_impersonating_profiles`.
+- `test_refuse_replay_keeps_http2_for_the_browser_profile`.
+- `test_refuse_replay_on_browser_profile_leaves_http2_resend_paths`.
+- `test_single_attempt_is_no_longer_accepted`.
+- The renamed tests: `test_refuse_replay_*` (redirect rules),
+  `test_force_http1_transmits_once_despite_refused_stream` and
+  `test_force_http1_transmits_once_against_goaway_server` (`api` profile).
+
+**Alternative rejected: keeping `single_attempt` as an alias.** It would
+have to force HTTP/1.1 and so fail for every Chrome caller, and its name
+would keep overpromising.
+
+### 4. Preflight result inspection: accepted
+
+**Reproduction.** Two results from the auditor's cases:
+- a predicate result whose `__class__` property raised `TransportError`
+  escaped with `sent=False`;
+- a result claiming to be a coroutine through `__class__` had its own
+  `close()` called. `inspect.iscoroutine` uses `isinstance`, which consults
+  `__class__`.
+
+**Change** (client.py:169, 315 and the guarded block around it):
+- The whole post-response step is in one guard: calling the predicate,
+  `type(result) is not bool`, coroutine cleanup, and `passed = result is
+  True`. Any `Exception` becomes `RouteUnavailable` with `sent=True`,
+  chained to the original.
+- `type()` and `is` read the real type, never `__class__`.
+- `_discard_awaitable` uses an exact `type(result) is types.CoroutineType`,
+  so only a genuine native coroutine is closed.
+- Process-control exceptions propagate.
+
+**Tests:**
+- `test_preflight_result_class_property_cannot_hide_delivery`.
+- `test_preflight_does_not_call_cleanup_on_disguised_awaitable`.
+- Existing: the raising-predicate, bool-result and process-control tests.
+
+### 5. Async predicates and coroutine cleanup: partially addressed, limits documented
+
+**Rejected before dispatch now** (client.py:140, 154), judged statically
+with `inspect.getattr_static`, so no application descriptor runs:
+- async functions and async generator functions;
+- objects whose `__call__` is either;
+- `functools.partial` chains around any of these, including a partial of
+  an async callable instance.
+
+Test: `test_preflight_rejects_more_async_callables_before_dispatch`.
+
+**Deliberately not rejected early:** synchronous wrappers around async
+code, such as a `functools.wraps` decorator. A wrapper may legitimately
+convert the result, and unwrapping would second-guess caller code. Its
+coroutine result fails the bool check after dispatch, with `sent=True`, and
+is closed without running. Test:
+`test_preflight_sync_wrapper_returning_coroutine_fails_closed_after_dispatch`.
+
+**Nested coroutines** inside containers or custom awaitables fail closed.
+The transport does not traverse them or call their methods, so they remain
+the caller's to close. If the caller drops them, Python may warn that they
+were never awaited. That is a caller configuration error and an accepted
+limitation, not a transport correctness issue: no body runs, and the
+result is never accepted. Test:
+`test_preflight_nested_coroutines_fail_closed_and_stay_with_the_caller`.
+
+**The precise guarantee:** only a coroutine returned *directly* is closed by
+the transport, without running and without a warning.
+
+### 6. Fixture correctness: accepted
+
+**Changes** (servers.py:362, 367, 533, 593, 668, 676):
+- **Unexpected failures surface.** An unknown action raises `FixtureError`
+  (`ACTIONS` validates both branches). Handlers treat only `OSError` as an
+  expected network event. Any other exception is recorded, and `close()`
+  raises `AssertionError` for it (`_raise_failures`). `ScriptedServer`
+  also rejects non-bytes replies and reports responder exceptions.
+- **GOAWAY last-stream-id** for "below" is now the highest stream the
+  connection answered with 200, from processing history, instead of
+  `stream − 2`. Its sequential-processing assumption is stated in the
+  docstring.
+- Sent GOAWAYs are recorded in `goaways`.
+- A new "close" action closes with no frame.
+
+**Kept:** deterministic shutdown, accounting of threads (accept thread
+included) and sockets, HTTP/1.1 completeness, and HTTP/2 trailers.
+
+**Tests:**
+- `test_h2_fixture_unknown_action_is_reported`.
+- `test_scripted_fixture_responder_failure_is_reported`.
+- The reused-connection characterization asserts `goaways`.
+
+The fixture is still not a general HTTP/2 implementation: no HPACK
+decoding, flow control, CONTINUATION or multiplexed processing.
+
+### 7. Backend delivery-evidence tripwires: accepted
+
+**Change.** `test_backend_measures_request_size_after_receipt`. The server
+reads the full POST body and replies with non-HTTP bytes (code 1). The
+original backend response (`exc.__cause__.response`) has a non-None
+`request` and an `int` `request_size` greater than 0. Together with the
+refused-connection test, which expects 0, this shows that `REQUEST_SIZE` is
+actually measured, not left at its default.
+
+`test_backend_blanks_expect_for_large_bodies` is a cheap behavioural
+tripwire for the 417 analysis: a 1.1 MB POST arrives once, without
+`Expect`.
+
+**No further hardening** against fabricated responses: they are outside the
+threat model. These remain unchanged:
+- the strict integer check;
+- the conservative code list (codes 1 and 28 count as sent);
+- `sent` across redirect hops;
+- the distinction between proxy negotiation and the destination request.
+
+**Still depends on curl_cffi 0.17.1 internals:**
+- the error path setting `request` after getinfo;
+- the per-thread handle and `FRESH_CONNECT` not being reset;
+- `HTTP_VERSION` being set before impersonation;
+- `Expect` blanking.
+
+The version tripwire forces revalidation on upgrade.
+
+### 8. Budget rules and decisions A and C: documentation corrected, decisions open
+
+The transport text in `decisions.md` now follows the budget rules. An
+uncertain outcome, including a refused redirect replay with `sent=True`,
+counts as a possible charge. Its reservation follows the attempt's saved
+selection: hold it (the default), or release it while showing the possible
+charge. The distinctions that apply, all from the budget rules:
+- **Neither treatment authorizes a retry.**
+- Replaying the same attempt needs a provider guarantee of no duplicate
+  execution or charge, within its retention window.
+- A replacement needs its own attempt ID, reservation, and an approved
+  retry allowance.
+- Only provider confirmation establishes zero execution and zero charge.
+- A saved result is reused, with usage reconciled later.
+- Recovery goes through the provider request ID.
+- Idempotency *prevents* duplicates; reconciliation only *detects* them.
+
+The financial rules themselves are unchanged.
+
+**Billed redirect hops.** Recommended: `follow_redirects=False`, with each
+hop a separate attempt and reservation. Alternative: one reservation for a
+verified bound over the whole chain.
+
+**A (recommendation revised; still needs your approval):**
+- For billed or state-changing submissions on the `api` profile, use
+  `refuse_replay=True` + `force_http1=True` + `follow_redirects=False`,
+  after a compatibility check per provider.
+- For billed retrievals, use `follow_redirects=False`, plus
+  `refuse_replay=True` so the connection is fresh.
+- Costs relative to a default POST, which already uses a fresh connection:
+  - HTTP/1.1 for submissions;
+  - a fresh connection, so an extra handshake, for billed GETs;
+  - redirects handled by the adapter.
+- Risk: an h2-only provider would fail closed.
+
+**C (unchanged recommendation; still needs your approval):**
+- Use provider idempotency, with a key derived from the durable attempt ID
+  and only within the provider's verified guarantee and retention window,
+  together with reconciliation of every billed attempt.
+- Without a guarantee, recover by request ID and pause on ambiguity.
+- No provider guarantee has been verified.
+- Implementing this needs provider adapters, which are deferred.
+
+**B:** decided by you, and implemented in item 3.
+
+### 9. Documentation accuracy: accepted
+
+- **Test counts:** investigated and corrected with a dated note in the
+  fourth revision. Round five added 17 methods. The 27/2 figures were
+  per-subtest counts from 4 methods, and "37" was my error.
+- **Commit status:** round five is `d597e31`. That is noted in the fourth
+  revision, the status table and the handoff.
+- **Residual-risk row:** rewritten in the status table. It now covers
+  default same-origin replay, the reused-connection path, HTTP/2 under
+  decision B, safe-method resends, billed retrieval hops, and the external
+  uncertainties.
+- **Coroutine, preflight and GOAWAY statements:** narrowed by dated notes
+  and by items 1, 4 and 5.
+
+### 10. Retained controls
+
+The full suite passes for all earlier controls. Audit finding H2
+(credential authorization, not the HTTP/2 protocol) and H3 (resolved-address
+filtering) remain open. The holds on authenticated live integrations and
+unrestricted URL retrieval remain.
+
+### For independent re-review
+
+1. The three controls and the removal of `single_attempt`, including
+   whether `refuse_replay` should also stop a 303 follow-up.
+2. The decision-B guard: `force_http1` refused for impersonating profiles,
+   with no exception path.
+3. The reused-connection characterization, and the "fresh connection for
+   any request with a body" rule.
+4. The guarded preflight path and `_is_async_callable`.
+5. The fixture failure surfacing, and the GOAWAY last-stream-id derived
+   from processing history.
+6. The budget wording in `decisions.md` against the budget rules.
 
 ## References
 

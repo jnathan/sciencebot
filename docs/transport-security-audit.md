@@ -169,81 +169,97 @@ assumptions.
 
 ## Remediation status
 
-Updated 2026-12-12 after five rounds of fixes on `design-0.1`. Each round
-is described in the [audit response](transport-audit-response.md):
+Updated 2026-12-12 after six rounds of fixes on `design-0.1`. Each round is
+described in the [audit response](transport-audit-response.md):
 - round two answers the [response review](transport-audit-response-review.md)
   ([revision](transport-audit-response.md#revision-after-review));
 - round three answers the [re-review](transport-audit-revision-review.md)
   ([second revision](transport-audit-response.md#revision-after-second-review));
 - round four answers the [third review](transport-audit-third-review.md)
-  ([third revision](transport-audit-response.md#revision-after-third-review));
-  it is committed as `2c5b204`;
+  ([third revision](transport-audit-response.md#revision-after-third-review)),
+  committed as `2c5b204`;
 - round five answers the [fourth review](transport-audit-fourth-review.md)
-  ([fourth revision](transport-audit-response.md#revision-after-fourth-review));
-  it is uncommitted.
+  ([fourth revision](transport-audit-response.md#revision-after-fourth-review)),
+  committed as `d597e31`;
+- round six answers the [fifth review](transport-audit-fifth-review.md)
+  ([fifth revision](transport-audit-response.md#revision-after-fifth-review)),
+  uncommitted on top of `d597e31`.
 
-Every fix has regression tests in `tests/transport/`, run before and after
-the fix from round three onward, and mutation-tested from round two onward.
-In round five the TLS, retransmission and timing tests were repeated 10
-times sequentially without failure. The full suite leaves no threads or test
-sockets behind. All 143 tests pass.
+Round six: 162 tests pass, with 0 skips. 14 mutations were all detected.
+81 sensitive test methods passed 10 sequential runs. No threads, test
+sockets or unawaited-coroutine warnings remain.
 
 Statuses:
-- **confirmed:** verified by the fourth review;
-- **fixed:** implemented in round five and tested locally, pending
-  independent re-review;
+- **confirmed:** verified by the fifth review;
+- **fixed:** implemented in round six, pending independent re-review;
+- **characterized:** backend behaviour pinned by tests, not changed;
 - **risk:** accepted residual risk;
 - **open:** not addressed.
 
 ```
-Finding   Status     Notes
-H1        confirmed  Cross-origin replay refusal, forwarding rules,
-                     entity filtering. Same-origin 307/308 replay is
-                     the documented default (see Redirect).
-H2        open       Credentials keyed by origin only. Preflight and
-                     redirected hops can attach a stored credential.
-H3        open       High. Needs a filtering proxy. Direct-route control
-                     deferred; candidate is OPENSOCKETFUNCTION (untested).
-M1        confirmed  Keep-alive fix, sink isolation, guarded setup and
-                     the destination-request meaning of `sent`.
-Redirect  fixed      Round 5: single_attempt covers the whole call. A
-                     redirect that would resend the method or body is
-                     refused on any origin; 303, POST 301/302 -> GET
-                     and retrieval redirects are still followed. The
-                     default is unchanged.
-Retrans.  risk       Accepted, documented. Default HTTP/2 resends the
-                     body after REFUSED_STREAM or GOAWAY below the
-                     stream (RFC 9113: not processed); single_attempt
-                     removes both. Still open: servers that ignore
-                     those codes, HTTP/3 and 0-RTT (untested), upstream
-                     retries by intermediaries, ambiguous outcomes
-                     (sent=True with no response), and h2-only services
-                     refusing HTTP/1.1. 417: curl_cffi blanks Expect,
-                     so a single transmission (observed by the
-                     auditor). Duplicate *processing* needs provider
-                     idempotency (prevention) and reconciliation
-                     (detection); operator decisions A-C are pending.
-M2        confirmed  Per-hop decoded limit; chain bound
-                     (max_redirects + 1) x limit.
-M3        confirmed  Listed repr fields. Exception chains not audited.
-Ports     confirmed  Malformed URLs, port 0 and bracketed proxy hosts.
-Profiles  confirmed  Case-duplicate header names refused.
-Preflight fixed      Round 5: async or non-callable predicates rejected
-                     before dispatch; any non-bool result fails closed
-                     with sent=True; coroutines closed without running.
-Evidence  confirmed  _proven_unsent on the pinned error path. Round 5
-                     adds backend tripwire tests; fabricated responses
-                     are outside the threat model.
-CA env    confirmed  Compiled OpenSSL CA file or certifi. Compiled
-                     CAPATH and TLS early data not verified.
-Policy    confirmed  Transport.policy and ca_bundle read-only.
-Limiter   confirmed  Post-wait expiry and safe idle eviction. Permit held
-                     during pacing and untimed registry sweeps remain
-                     deferred trade-offs.
-Fixture   fixed      Round 5: H2Server shuts down pending handshakes,
-                     joins all threads (accept included), keeps
-                     HTTP/1.1 completeness and trailers, and supports
-                     GOAWAY. ScriptedServer counts its accept thread.
+Finding   Status        Notes
+H1        confirmed     Public-header and cross-origin replay controls.
+                        Default same-origin 307/308 replay is deliberate.
+H2        open          Credentials selected by destination origin only.
+H3        open          High. Resolved-address enforcement outstanding.
+M1        fixed         Round 6: preflight validation fully guarded;
+                        sent=True can no longer be lost to an invalid
+                        result. Normal path confirmed.
+Redirect  fixed         Round 6: single_attempt removed. refuse_replay
+                        refuses method/body-resending redirects on any
+                        origin (confirmed for submissions in round 5);
+                        follow_redirects=False returns 3xx unfollowed
+                        (one request per call). GET/HEAD redirects are
+                        still followed under refuse_replay, even to the
+                        same URL.
+Reuse     fixed         Round 6: any request with a body uses a fresh
+                        connection; refuse_replay/force_http1 make every
+                        hop fresh.
+                        Characterized: on a reused HTTP/2 connection,
+                        covering GOAWAY, GOAWAY below, or a plain close
+                        all led libcurl to resend a bodyless GET or
+                        OPTIONS (wire trace; branch not identified).
+Decision  fixed         Round 6, operator decision B: force_http1 is
+B                       refused for impersonating profiles; no exception
+                        path exists.
+Retrans.  risk          Accepted, documented, for requests without the
+                        controls, and for browser profiles:
+                        - default same-origin 307/308 resends the body;
+                        - bodyless GET/HEAD/OPTIONS resent after a reused
+                          connection fails (possible duplicate processing
+                          if the stream was covered);
+                        - fresh HTTP/2 REFUSED_STREAM / GOAWAY-below
+                          resends (RFC 9113: not processed). These remain
+                          for browser profiles under decision B;
+                        - GET/HEAD redirect hops are separate requests
+                          and may be separately billed;
+                        - a server ignoring RFC 9113 semantics, HTTP/3 and
+                          0-RTT (untested), intermediary retries,
+                          ambiguous outcomes (sent=True, no response),
+                          h2-only services refusing force_http1.
+                        417: Expect is blanked, so one transmission (tripwire
+                        test). Duplicate processing needs provider
+                        idempotency (prevention) and reconciliation
+                        (detection); decisions A and C pending.
+M2        confirmed     Per-hop decoded limit; chain arithmetic.
+M3        confirmed     Listed repr fields. Exception chains not audited.
+Ports     confirmed     Malformed authorities and ports.
+Profiles  confirmed     Case-duplicate header names refused.
+Preflight fixed         Round 6: whole post-response step guarded; exact
+                        coroutine check (no __class__); partials of async
+                        instances and async-generator __call__ rejected
+                        early. Sync wrappers fail after dispatch; nested
+                        coroutines stay with the caller.
+Evidence  fixed         Round 6: positive REQUEST_SIZE tripwire after
+                        receipt, and an Expect tripwire. Pinned backend
+                        path confirmed in round 5.
+CA env    confirmed     File selection. CAPATH and 0-RTT not verified.
+Policy    confirmed     Public reassignment guard.
+Limiter   confirmed     Expiry and idle eviction; scheduling trade-offs.
+Fixture   fixed         Round 6: unknown actions and handler failures
+                        raise from close(); GOAWAY last-stream-id from
+                        processing history; "close" action. Sequential
+                        HTTP/2 only.
 ```
 
 Not done from the handoff: a per-chain total byte budget, operation-scoped

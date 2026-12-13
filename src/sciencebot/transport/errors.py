@@ -2,26 +2,33 @@
 
 Callers can distinguish policy decisions from route and upstream failures.
 
-Repeated transmission. A request body can reach a server more than once in
-four distinct ways. Only the first is a retry by the workflow:
+Repeated transmission. A request can reach a server more than once in four
+distinct ways. Only the first is a retry by the workflow:
 - Workflow retry: an explicit new call. The transport never retries.
 - Application-followed redirect: the transport follows a 307/308 (or a
   301/302 for methods other than POST) with the same method and body, once
-  per hop. This is refused across origins, and on any origin when
-  `single_attempt=True`.
+  per hop. Refused across origins, and on any origin with
+  `refuse_replay=True`. A GET or HEAD may still be redirected, even to its
+  own URL; `follow_redirects=False` stops all following.
 - libcurl internal retry: libcurl resends on its own, cannot be configured
-  not to, and the caller sees one result. Observed with the pinned backend:
-  (a) a reused keep-alive connection dies before any response arrives (only
-  GET, HEAD and OPTIONS reuse connections); (b) HTTP/2 REFUSED_STREAM; and
-  (c) HTTP/2 GOAWAY whose last-stream-id is below the stream. For (b) and (c)
-  RFC 9113 (§8.7 and §6.8) says the server did not process the request. A
-  GOAWAY covering the stream is not retried.
+  not to, and the caller sees one result. Observed with the pinned backend
+  (wire traces; the internal branch was not identified):
+  (a) a reused connection fails before any response arrives. Seen on
+      HTTP/1.1 keep-alive, and on HTTP/2 when the server sent a GOAWAY
+      covering the stream, a GOAWAY below it, or just closed. Only bodyless
+      GET, HEAD and OPTIONS reuse connections; `refuse_replay` or
+      `force_http1` makes every hop fresh.
+  (b) on a fresh HTTP/2 connection, REFUSED_STREAM or a GOAWAY whose
+      last-stream-id is below the stream. RFC 9113 (§8.7, §6.8) says the
+      server did not process those. A covering GOAWAY or a plain close on a
+      fresh connection was not resent in the tested cases.
+  `force_http1=True` removes (b). It is refused for impersonating profiles
+  (decision B), so browser-profile requests keep (b).
 - Intermediaries: a proxy or gateway may retry upstream; not controllable.
-`single_attempt=True` removes the redirect replay and libcurl's (a) to (c) by
-using a fresh HTTP/1.1 connection per hop. Repeated transmission is not
-duplicate processing, and nothing here provides exactly-once processing:
-preventing duplicate effects needs provider idempotency, and detecting them
-needs reconciliation.
+Repeated transmission is not duplicate processing. A GOAWAY at or above the
+stream means it may have been processed. Nothing here provides exactly-once
+processing: preventing duplicate effects needs provider idempotency, and
+detecting them needs reconciliation.
 
 `sent`. Every error carries `sent`. It concerns the destination
 application request: the HTTP request for the URL being fetched, on any hop

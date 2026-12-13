@@ -359,6 +359,20 @@ def _read_http_request(conn: socket.socket) -> tuple[bytes, bytes] | None:
     return f"{request['method']} {request['path']}".encode(), request["body"]
 
 
+class FixtureError(Exception):
+    """A fixture programming error (for example an unknown action), as
+    opposed to an expected network event such as a peer closing."""
+
+
+def _raise_failures(fixture) -> None:
+    """Called at the end of close(): make handler failures visible to the
+    test runner instead of letting them look like intentional disconnects."""
+    with fixture._lock:
+        failures, fixture.failures = list(fixture.failures), []
+    if failures:
+        raise AssertionError(f"{type(fixture).__name__} handler failed: " + "; ".join(failures))
+
+
 class ScriptedServer:
     """A raw HTTP/1.1 server whose replies are decided per request.
 
@@ -381,6 +395,7 @@ class ScriptedServer:
         self.connections = 0
         self.leaked_threads = 0
         self.open_connections = 0
+        self.failures: list[str] = []
         self._respond = respond
         self._lock = threading.Lock()
         self._conns: list[socket.socket] = []
@@ -427,9 +442,14 @@ class ScriptedServer:
                     reply = self._respond(request, earlier) if request["complete"] else None
                     if reply is None:
                         return
+                    if not isinstance(reply, bytes):
+                        raise FixtureError(f"respond returned {type(reply).__name__}")
                     conn.sendall(reply)
             except OSError:
-                return
+                return  # expected: peer closed, or close() shut the socket down
+            except Exception as exc:  # noqa: BLE001 - surfaced by close()
+                with self._lock:
+                    self.failures.append(f"{type(exc).__name__}: {exc}")
 
     def close(self) -> None:
         self._stop.set()
@@ -446,6 +466,7 @@ class ScriptedServer:
             thread.join(5)
         self.leaked_threads = sum(thread.is_alive() for thread in [self._thread, *threads])
         self.open_connections = sum(conn.fileno() != -1 for conn in conns)
+        _raise_failures(self)
 
 
 def loopback_tls_context(directory: str, alpn: list[str] | None = None):
@@ -487,20 +508,29 @@ class H2Server:
       "ok"            200 with body "ok"
       "refuse"        RST_STREAM REFUSED_STREAM (RFC 9113 §8.7), stay open
       "refuse-close"  the same, then close the connection
-      "goaway-below"  GOAWAY NO_ERROR with last-stream-id below this stream
-                      (RFC 9113 §6.8: not processed), then close
+      "goaway-below"  GOAWAY NO_ERROR whose last-stream-id is the highest
+                      stream this connection answered with 200 (0 if none),
+                      so below this stream: RFC 9113 §6.8 says this stream
+                      was not processed. Then close.
       "goaway-equal"  GOAWAY NO_ERROR with last-stream-id equal to this
-                      stream (may have been processed), then close
-    `records_so_far` includes the current record.
+                      stream (it may have been processed), then close
+      "close"         close the connection without any frame
+    `records_so_far` includes the current record. Any other action is a
+    fixture error. The last-stream-id model assumes the fixture processes
+    streams one at a time in order, which holds for the sequential tests
+    here; it is not a model of multiplexed processing.
 
     If ALPN selects http/1.1, the connection is served as HTTP/1.1 with
-    "stream": None: "ok" -> 200, anything else (or an incomplete body) ->
-    close without replying.
+    "stream": None: "ok" -> 200; any other valid action (or an incomplete
+    body) -> close without replying.
 
     close() shuts down every accepted socket, including those still in the
     TLS handshake, joins every handler thread, and reports leaked_threads and
-    open_connections.
+    open_connections. It then raises AssertionError if any handler failed
+    for a reason other than an expected network event.
     """
+
+    ACTIONS = frozenset({"ok", "refuse", "refuse-close", "goaway-below", "goaway-equal", "close"})
 
     PREFACE = b"PRI * HTTP/2.0\r\n\r\nSM\r\n\r\n"
     REFUSED_STREAM = 7
@@ -509,8 +539,10 @@ class H2Server:
     def __init__(self, context, action) -> None:
         self.streams: list[dict] = []
         self.protocols: list[str | None] = []
+        self.goaways: list[tuple[int, int]] = []  # (conn, last-stream-id) sent
         self.leaked_threads = 0
         self.open_connections = 0
+        self.failures: list[str] = []
         self._context = context
         self._action = action
         self._lock = threading.Lock()
@@ -558,6 +590,12 @@ class H2Server:
             self.streams.append(record)
             return record, list(self.streams)
 
+    def _decide(self, record: dict, done: list[dict]) -> str:
+        action = self._action(record, done)
+        if action not in self.ACTIONS:
+            raise FixtureError(f"unknown action {action!r}")
+        return action
+
     def _run(self, conn, index: int) -> None:
         try:
             conn.do_handshake()
@@ -568,8 +606,11 @@ class H2Server:
                 self._serve_h2(conn, index)
             else:
                 self._serve_h1(conn, index)
-        except (OSError, ValueError, ConnectionError):
-            pass
+        except OSError:
+            pass  # expected: peer closed, handshake aborted, or close() shut it down
+        except Exception as exc:  # noqa: BLE001 - surfaced by close()
+            with self._lock:
+                self.failures.append(f"{type(exc).__name__}: {exc}")
         finally:
             conn.close()
 
@@ -580,7 +621,7 @@ class H2Server:
             if request is None:
                 return
             record, done = self._record(index, None, "http/1.1", request["body"], request["complete"])
-            if not request["complete"] or self._action(record, done) != "ok":
+            if not request["complete"] or self._decide(record, done) != "ok":
                 return
             conn.sendall(b"HTTP/1.1 200 OK\r\nContent-Length: 2\r\n\r\nok")
 
@@ -596,6 +637,7 @@ class H2Server:
             return
         conn.sendall(self._frame(4, 0, 0))  # our (empty) SETTINGS
         bodies: dict[int, bytearray] = {}  # open streams
+        answered = 0  # highest stream answered with 200 on this connection
         while True:
             header = _recv_exact(conn, 9)
             length = int.from_bytes(header[:3], "big")
@@ -617,24 +659,25 @@ class H2Server:
                 bodies[stream].extend(data)
             if kind in (0, 1) and flags & 0x1 and stream in bodies:  # END_STREAM
                 record, done = self._record(index, stream, "h2", bytes(bodies.pop(stream)))
-                action = self._action(record, done)
+                action = self._decide(record, done)
                 if action == "ok":
                     conn.sendall(
                         self._frame(1, 0x4, stream, b"\x88")  # :status 200 (HPACK static 8)
                         + self._frame(0, 0x1, stream, b"ok")
                     )
+                    answered = max(answered, stream)
                 elif action in ("refuse", "refuse-close"):
                     conn.sendall(self._frame(3, 0, stream, struct.pack("!I", self.REFUSED_STREAM)))
                     if action == "refuse-close":
                         return
-                elif action == "goaway-below":
-                    conn.sendall(self._goaway(max(0, stream - 2)))
+                elif action in ("goaway-below", "goaway-equal"):
+                    last = answered if action == "goaway-below" else stream
+                    with self._lock:
+                        self.goaways.append((index, last))
+                    conn.sendall(self._goaway(last))
                     return
-                elif action == "goaway-equal":
-                    conn.sendall(self._goaway(stream))
+                else:  # "close"
                     return
-                else:
-                    raise ValueError(f"unknown action {action!r}")
 
     def close(self) -> None:
         self._stop.set()
@@ -651,6 +694,7 @@ class H2Server:
             thread.join(5)
         self.leaked_threads = sum(thread.is_alive() for thread in [self._accept, *threads])
         self.open_connections = sum(conn.fileno() != -1 for conn in conns)
+        _raise_failures(self)
 
 
 def unused_port() -> int:

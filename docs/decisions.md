@@ -861,55 +861,94 @@ The implementation is in `src/sciencebot/transport/`:
   too late.
 - Event records carry origins only, never paths, queries, headers, or
   bodies.
-- The transport makes no retries; the workflow owns retries. A request body
-  can still reach a server more than once in three other ways. These are
+- The transport makes no retries; the workflow owns retries. A request can
+  still reach a server more than once in three other ways. These are
   repeated *transmission*, which is not the same as duplicate *processing*:
   1. **Application-followed redirects.** The transport follows a 307 or 308
      (and a 301 or 302 for methods other than POST) with the same method and
      body, once per hop. This is refused across origins. On the same origin
      it is the default, kept so that endpoints using 307/308 for path
-     normalization still work.
+     normalization still work. GET and HEAD redirects are separate requests,
+     even to the same URL.
   2. **libcurl internal retries,** which libcurl makes on its own and which
-     cannot be disabled. Three were verified on loopback with the pinned
-     backend:
-     - A reused keep-alive connection dies after the request was written.
-       Every method except GET, HEAD and OPTIONS therefore uses a fresh
-       connection (`FRESH_CONNECT`). The reconnect is kept for those three.
-     - HTTP/2 REFUSED_STREAM (RFC 9113 §8.7).
-     - HTTP/2 GOAWAY with a last-stream-id below the stream (§6.8).
-
-     For the two HTTP/2 cases the protocol says the server did not process
-     the request. A GOAWAY covering the stream is not retried. Both are kept
-     by default, to preserve HTTP/2 and the browser fingerprint.
+     cannot be disabled. Observed on loopback with the pinned backend (wire
+     traces; the internal branch taken is not identified):
+     - **A reused connection fails before any response.** Seen on HTTP/1.1
+       keep-alive, and on HTTP/2 when the server sent a GOAWAY *covering*
+       the stream, a GOAWAY below it, or simply closed. A covered stream may
+       have been processed, so this can mean duplicate processing. Only
+       bodyless GET, HEAD and OPTIONS reuse connections; every request with
+       a body or another method uses a fresh connection (`FRESH_CONNECT`).
+     - **On a fresh HTTP/2 connection:** REFUSED_STREAM (RFC 9113 §8.7), or
+       a GOAWAY whose last-stream-id is below the stream (§6.8). The protocol
+       says the server did not process those. A covering GOAWAY or a plain
+       close on a fresh connection was not resent in the tested cases.
   3. **Intermediaries** retrying upstream. The transport cannot control this.
 
-  `request(..., single_attempt=True)` limits a whole call to one
-  transmission of its method and body:
-  - every hop uses a fresh connection and HTTP/1.1, which removes all three
-    libcurl paths;
-  - a redirect that would resend the method or body raises `PolicyViolation`
-    (`sent=True`), even on the same origin;
-  - 303, POST 301/302 → GET, and retrieval redirects are still followed.
+  Three per-request controls limit these. None gives exactly-once delivery
+  or processing:
+  - **`refuse_replay=True`** refuses any redirect that would resend the
+    method or body (`PolicyViolation`, `sent=True`), even on the same
+    origin, and makes every hop fresh. The HTTP version is unchanged, so it
+    works with any profile. 303, POST 301/302 → GET, and GET/HEAD redirects
+    are still followed.
+  - **`force_http1=True`** uses a fresh HTTP/1.1 connection on every hop,
+    which also removes the fresh-connection HTTP/2 resends. It changes the
+    ALPN offer, and it is refused for impersonating profiles (decision B).
+    An h2-only service may refuse it.
+  - **`follow_redirects=False`** returns the first response, a 3xx included,
+    unfollowed: one transport request per call. Use it where each hop must
+    be separately authorized and reserved, such as billed retrievals, or
+    where a 303 follow-up to a submission needs the adapter's own decision.
 
-  Its costs relative to a default POST, which already uses a fresh
-  connection: HTTP/1.1 instead of HTTP/2, an observable ALPN change (so the
-  `chrome` profile no longer matches the browser), possible refusal by
-  h2-only services, and refusal of same-origin 307/308 submissions.
+  The former `single_attempt` flag combined the first two; it was removed
+  because its name overpromised and decision B rules out half of it.
 
   Nothing gives exactly-once processing. Provider idempotency can prevent
   duplicate processing; reconciliation can only detect it. Consequential
   submissions (billed or side-effecting) need a verified duplicate-handling
-  plan before they are enabled. An ambiguous outcome (`sent=True` with no
-  response, including a refused redirect replay) pauses the step and keeps
-  its reservation, under the budget and recovery rules above.
+  plan before they are enabled.
 
-  **Open operator decisions,** with recommendations in the
-  [fourth revision](transport-audit-response.md#revision-after-fourth-review):
-  - A. which calls use `single_attempt` (recommended: every billed or
-    state-changing call, after a compatibility check per provider);
-  - B. Chrome-profile submissions (recommended: decided per operation);
-  - C. idempotency, reconciliation or both (recommended: both where
-    available, and reconciliation with a pause on ambiguity otherwise).
+  An ambiguous outcome (`sent=True` with no usable response, including a
+  refused redirect replay) is an uncertain charge under the budget and
+  recovery rules above:
+  - its reservation follows the attempt's saved selection: hold it (the
+    default), or release it while showing the possible charge;
+  - neither treatment authorizes a retry;
+  - replaying the same attempt needs a provider guarantee of no duplicate
+    execution or charge, within its retention window;
+  - a replacement needs its own attempt ID, reservation and approved retry
+    allowance.
+
+  Billed redirect hops should be separate attempts (`follow_redirects=False`),
+  or covered by a reservation for a verified bound over the whole chain.
+
+  **Operator decisions:**
+  - **A. Which calls use which controls. Open.** Recommendation in the
+    [fifth revision](transport-audit-response.md#revision-after-fifth-review):
+    - billed or state-changing submissions on the `api` profile:
+      `refuse_replay` + `force_http1` + `follow_redirects=False`, after a
+      compatibility check per provider;
+    - billed retrievals: `follow_redirects=False` + `refuse_replay`.
+  - **B. Decided by the operator (2026-12-12): browser-profile traffic must
+    not deviate from the prevalent browser fingerprint.** The purpose of
+    the browser-resembling profiles is to defeat or blend into JA3/JA4
+    fingerprinting by matching the most common browser behaviour. Forcing
+    HTTP/1.1 changes the ALPN offer, which is part of JA4, and an
+    http/1.1-only offer from a "Chrome" client is distinctive.
+    - Implemented: `force_http1` raises `PolicyViolation` for impersonating
+      profiles. There is no exception path.
+    - Browser-profile submissions may use `refuse_replay` and
+      `follow_redirects`, which do not change the fingerprint.
+    - They keep the fresh-connection HTTP/2 resends (REFUSED_STREAM,
+      GOAWAY below the stream), so any consequential browser-profile
+      submission also needs provider idempotency or reconciliation.
+  - **C. Idempotency, reconciliation or both. Open.** Recommended: provider
+    idempotency, with a key derived from the durable attempt ID and only
+    within the provider's verified guarantee and retention window, plus
+    reconciliation of every billed attempt. Where there is no guarantee,
+    recover by request ID and pause on ambiguity. No provider guarantee has
+    been verified.
 - Profiles: `api` (no impersonation) and `chrome` (curl-impersonate
   `chrome146`).
 

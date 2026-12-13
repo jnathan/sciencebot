@@ -22,11 +22,13 @@ TransportPolicy to every request and redirect hop:
 
 from __future__ import annotations
 
+import functools
 import inspect
 import json as jsonlib
 import math
 import threading
 import time
+import types
 import warnings
 from dataclasses import dataclass, field
 from typing import Any, Callable, Mapping
@@ -54,7 +56,7 @@ from .ratelimit import RateLimiter
 REDIRECT_STATUSES = frozenset({301, 302, 303, 307, 308})
 # A redirect hop with one of these methods and no body does not repeat the
 # submission. Any other hop does, and is refused when it crosses origins or
-# when the request uses single_attempt.
+# when the request uses refuse_replay.
 REPLAY_FREE_METHODS = frozenset({"GET", "HEAD"})
 # Headers describing a request body (RFC 9110 §15.4). Removed from every
 # header layer once a redirect drops the body.
@@ -71,15 +73,19 @@ ENTITY_HEADERS = frozenset(
     }
 )
 
-# libcurl (8.23.0-IMPERSONATE, Curl_retry_request) re-sends a request on its
-# own in three observed cases, and has no option to disable any of them:
-#   1. a reused keep-alive connection dies before any response byte arrives;
-#   2. an HTTP/2 server resets the stream with REFUSED_STREAM, which RFC 9113
-#      §8.7 defines as "not processed, safe to retry";
-#   3. an HTTP/2 server sends GOAWAY with a last-stream-id below the stream,
-#      which RFC 9113 §6.8 defines as "not processed, can be retried".
-# Methods outside this set always get a fresh connection, which removes case
-# 1. Only single_attempt removes cases 2 and 3, by also forcing HTTP/1.1.
+# libcurl (8.23.0-IMPERSONATE) re-sends a request on its own in these
+# observed cases (wire traces on loopback; the internal branch taken is not
+# identified), and has no option to disable them:
+#   1. a reused connection fails before any response arrives. Observed for
+#      HTTP/1.1 keep-alive and for HTTP/2, where the server sent a GOAWAY
+#      covering the stream, a GOAWAY below it, or simply closed;
+#   2. on a fresh HTTP/2 connection: REFUSED_STREAM (RFC 9113 §8.7, "not
+#      processed") or a GOAWAY whose last-stream-id is below the stream
+#      (§6.8, "not processed"). A covering GOAWAY or a plain close on a fresh
+#      connection was not resent.
+# Only requests with one of these methods and no body may reuse a connection;
+# every other request gets a fresh one, which removes case 1. refuse_replay
+# makes every hop fresh. Only force_http1 removes case 2.
 RECONNECT_SAFE_METHODS = frozenset({"GET", "HEAD", "OPTIONS"})
 
 # libcurl error codes (CURLcode).
@@ -131,41 +137,62 @@ def _proven_unsent(exc: CurlError) -> bool:
     return type(size) is int and size == 0
 
 
+def _is_async_callable(target: Any) -> bool:
+    """Whether calling `target` returns a coroutine or async generator,
+    judged statically. Unwraps functools.partial; reads __call__ with
+    inspect.getattr_static so no application descriptor runs."""
+    while type(target) is functools.partial:
+        target = target.func
+    if inspect.iscoroutinefunction(target) or inspect.isasyncgenfunction(target):
+        return True
+    if inspect.isfunction(target) or inspect.ismethod(target):
+        return False
+    call = inspect.getattr_static(type(target), "__call__", None)
+    return inspect.iscoroutinefunction(call) or inspect.isasyncgenfunction(call)
+
+
 def _require_sync_predicate(expect: Any) -> None:
     """Refuse, before dispatch, a predicate that cannot return a bool now.
 
-    Detects async functions, partials of them and objects with an async
-    __call__. A synchronous function that returns an awaitable is caught
-    after the response, by the bool check.
+    Detected statically: async functions, async generator functions, objects
+    whose __call__ is either, and functools.partial chains around any of
+    these. Not detected: synchronous wrappers (for example functools.wraps
+    decorators) around async code, since a wrapper may legitimately convert
+    the result; their coroutine result fails the bool check after dispatch.
     """
     if not callable(expect):
         raise TypeError("preflight expect must be a callable returning bool")
-    if inspect.iscoroutinefunction(expect) or inspect.isasyncgenfunction(expect) or (
-        not inspect.isfunction(expect)
-        and inspect.iscoroutinefunction(getattr(type(expect), "__call__", None))
-    ):
+    if _is_async_callable(expect):
         raise TypeError("preflight expect must be synchronous; the transport does not await")
 
 
 def _discard_awaitable(result: Any) -> None:
-    """Close a coroutine that will never be awaited, so its body never runs
-    and Python does not warn about it. Other objects are left alone."""
-    if inspect.iscoroutine(result):
-        try:
-            result.close()
-        except Exception:  # noqa: BLE001 - best effort; the check already failed
-            pass
+    """Close a directly returned native coroutine, so its body never runs and
+    Python does not warn about it. Uses an exact type check, so an object
+    merely claiming to be a coroutine (via __class__) is left alone. Nothing
+    else is inspected: coroutines nested in containers or custom awaitables
+    belong to the caller, and may be reported by Python as never awaited."""
+    if type(result) is types.CoroutineType:
+        result.close()
 
 
-def _prepare_handle(curl_session: Any, method: str, single_attempt: bool) -> None:
+def _prepare_handle(curl_session: Any, fresh: bool) -> None:
     """Set the per-request connection policy on curl_cffi's per-thread handle.
 
     Relies on curl_cffi 0.17.1 internals: non-streaming requests run on the
     thread-local `Session.curl` handle; set_curl_options does not touch
     FRESH_CONNECT; the handle is reset after each request. Recheck on upgrade.
     """
-    fresh = single_attempt or method not in RECONNECT_SAFE_METHODS
     curl_session.curl.setopt(CurlOpt.FRESH_CONNECT, 1 if fresh else 0)
+
+@dataclass(frozen=True)
+class _Controls:
+    """Per-request transmission controls; see TransportSession.request."""
+
+    refuse_replay: bool = False
+    force_http1: bool = False
+    follow_redirects: bool = True
+
 
 EventSink = Callable[[dict[str, Any]], None]
 
@@ -270,27 +297,30 @@ class Transport:
             error.sent = exc.sent
             raise error from exc
         # From here a response has arrived, so the request was delivered:
-        # every failure reports sent=True. A raising predicate fails closed
-        # like a False one; its exception is kept as the cause. Process-control
-        # exceptions (KeyboardInterrupt, SystemExit) are not caught. Only an
-        # actual bool counts as a decision: a coroutine or other truthy object
-        # would otherwise pass without the check having run.
+        # every failure reports sent=True. The whole post-response step
+        # (calling the predicate, inspecting its result, closing a returned
+        # coroutine) is guarded, so no exception from it can surface with a
+        # default sent=False. Only `result is True` passes: the result is
+        # never truth-tested and its __class__ is never consulted (type() and
+        # `is` read the real type). Process-control exceptions
+        # (KeyboardInterrupt, SystemExit) propagate.
         passed = False
         if response.status == 200:
+            invalid: str | None = None
             try:
                 result = expect(response)
+                if type(result) is not bool:
+                    invalid = type(result).__name__
+                    _discard_awaitable(result)
+                passed = result is True
             except Exception as exc:  # noqa: BLE001 - any predicate failure fails closed
                 error = RouteUnavailable(f"preflight check raised {type(exc).__name__}")
                 error.sent = True
                 raise error from exc
-            if type(result) is not bool:
-                _discard_awaitable(result)
-                error = RouteUnavailable(
-                    f"preflight check returned {type(result).__name__}, not bool"
-                )
+            if invalid is not None:
+                error = RouteUnavailable(f"preflight check returned {invalid}, not bool")
                 error.sent = True
                 raise error
-            passed = result
         if not passed:
             error = RouteUnavailable(f"preflight check failed (status {response.status})")
             error.sent = True
@@ -380,33 +410,44 @@ class TransportSession:
         content: bytes | None = None,
         json: Any = None,
         max_response_bytes: int | None = None,
-        single_attempt: bool = False,
+        refuse_replay: bool = False,
+        force_http1: bool = False,
+        follow_redirects: bool = True,
     ) -> Response:
         """Send a request, following redirects under policy.
 
         `max_response_bytes` lowers the policy limit for this call; it applies
         to every hop's body as it arrives.
 
-        `single_attempt` limits the whole call, redirects included, to one
-        transmission of the request's method and body:
-        - Connection level: every hop uses a fresh connection and HTTP/1.1,
-          which removes the libcurl retransmission paths observed with the
-          pinned backend (see RECONNECT_SAFE_METHODS).
-        - Redirect level: a redirect is followed only if the next hop is GET
-          or HEAD without a body (a 303, a 301/302 after POST, or a
-          retrieval redirect). A redirect that would resend the method or
-          body (307/308, or 301/302 for methods other than POST) raises
-          PolicyViolation with sent=True, even on the same origin.
-        It does not make delivery or processing exactly-once. A failure can
-        still leave the outcome unknown (`sent=True`). Duplicate processing
-        must be prevented by provider idempotency, and duplicates detected by
-        reconciliation. Forcing HTTP/1.1 changes the ALPN offer, so with the
-        chrome profile the TLS fingerprint no longer matches the browser. A
-        service that accepts only HTTP/2 may refuse the request.
+        Three independent controls limit repeated transmission. None of them
+        makes delivery or processing exactly-once, and none bounds charges for
+        separately billable hops on its own:
 
-        Without single_attempt, same-origin 307/308 redirects are followed
-        with the body. That is an application-followed redirect, not a
-        libcurl retry, and it transmits the body once per hop.
+        `refuse_replay` (submission replay). A redirect is followed only if
+        the next hop is GET or HEAD without a body: a 303, a 301/302 after
+        POST, or a redirect of a GET/HEAD. A redirect that would resend the
+        method or body (307/308, or 301/302 for methods other than POST)
+        raises PolicyViolation with sent=True, even on the same origin. Every
+        hop also uses a fresh connection, which removes libcurl's resend on a
+        failed reused connection. The HTTP version is unchanged, so it can
+        be used with any profile. It does not limit the number of requests:
+        a GET may still be redirected, even to its own URL.
+
+        `force_http1` (connection protocol). Every hop uses a fresh HTTP/1.1
+        connection, which also removes libcurl's HTTP/2 resends after
+        REFUSED_STREAM or a GOAWAY below the stream. It changes the ALPN offer
+        and so the TLS fingerprint. By operator decision B it is refused
+        (PolicyViolation, nothing sent) for impersonating profiles. A service
+        that accepts only HTTP/2 may refuse the request.
+
+        `follow_redirects=False` returns the first response, a 3xx included,
+        unfollowed: one transport request per call. For operations where
+        every hop must be separately authorized and reserved, such as billed
+        retrievals.
+
+        By default same-origin 307/308 redirects are followed with the body.
+        That is an application-followed redirect, not a libcurl retry, and it
+        transmits the body once per hop.
         """
         transport = self._transport
         policy = transport.policy
@@ -425,12 +466,17 @@ class TransportSession:
             raise ValueError("max_response_bytes must be a positive integer")
         limit = min(max_response_bytes or policy.max_response_bytes, policy.max_response_bytes)
 
+        if force_http1 and self.profile.impersonate is not None:
+            raise PolicyViolation(
+                "force_http1 would change the browser profile's TLS fingerprint (decision B)"
+            )
+        controls = _Controls(bool(refuse_replay), bool(force_http1), bool(follow_redirects))
+
         started = time.monotonic()
         deadline_at = started + policy.deadline
         policy.check_destination(url)
         return self._run_chain(
-            method.upper(), url, caller_headers, content, limit, started, deadline_at,
-            bool(single_attempt),
+            method.upper(), url, caller_headers, content, limit, started, deadline_at, controls
         )
 
     def _run_chain(
@@ -442,7 +488,7 @@ class TransportSession:
         limit: int,
         started: float,
         deadline_at: float,
-        single_attempt: bool,
+        controls: _Controls,
     ) -> Response:
         transport = self._transport
         policy = transport.policy
@@ -479,7 +525,7 @@ class TransportSession:
                         sending = True
                         raw, body = self._send(
                             method, current, hop_headers, content, remaining, limit, hop,
-                            started, single_attempt,
+                            started, controls,
                         )
                 except DeadlineExceeded:
                     if not sending:  # _send logs its own failures
@@ -488,7 +534,7 @@ class TransportSession:
                 dispatched = True
 
                 location = raw.headers.get("location")
-                if raw.status_code in REDIRECT_STATUSES and location:
+                if controls.follow_redirects and raw.status_code in REDIRECT_STATUSES and location:
                     if hop == policy.max_redirects:
                         self._event(
                             "error", method, current, hop, started, error="RedirectLimitExceeded"
@@ -512,9 +558,9 @@ class TransportSession:
                             raise PolicyViolation(
                                 "cross-origin redirect would resend the request method or body"
                             )
-                        if single_attempt and replays:
+                        if controls.refuse_replay and replays:
                             raise PolicyViolation(
-                                "single_attempt: redirect would resend the request method or body"
+                                "refuse_replay: redirect would resend the request method or body"
                             )
                     except (PolicyViolation, ValueError) as exc:
                         self._event("blocked_redirect", method, target, hop + 1, started)
@@ -554,7 +600,7 @@ class TransportSession:
         limit: int,
         hop: int,
         started: float,
-        single_attempt: bool = False,
+        controls: _Controls | None = None,
     ) -> tuple[Any, bytes]:
         policy = self._transport.policy
         route = policy.route
@@ -581,7 +627,14 @@ class TransportSession:
         # failure happens before libcurl performs anything, so this hop sent
         # nothing; earlier hops are accounted for by _run_chain.
         try:
-            _prepare_handle(self._curl, method, single_attempt)
+            controls = controls or _Controls()
+            fresh = (
+                controls.refuse_replay
+                or controls.force_http1
+                or content is not None
+                or method not in RECONNECT_SAFE_METHODS
+            )
+            _prepare_handle(self._curl, fresh)
         except CurlError as exc:
             error = UpstreamError("transport handle setup failed", int(getattr(exc, "code", 0) or 0))
             error.sent = False
@@ -599,7 +652,7 @@ class TransportSession:
                 allow_redirects=False,
                 verify=self._transport.ca_bundle,
                 content_callback=receive,
-                http_version=CurlHttpVersion.V1_1 if single_attempt else None,
+                http_version=CurlHttpVersion.V1_1 if controls.force_http1 else None,
             )
         except CurlError as exc:
             if overflow:

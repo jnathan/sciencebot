@@ -197,18 +197,41 @@ read-only reconciliation. The local test baseline runs without credentials.
   It found that `single_attempt` still allowed same-origin 307/308
   redirects to resend a POST, that HTTP/2 GOAWAY also triggers a libcurl
   resend, and that an async or non-bool preflight predicate could pass
-  without running. The uncommitted
-  [fourth revision](transport-audit-response.md#revision-after-fourth-review)
-  (143 tests pass, pending re-review) fixes these:
-  - `single_attempt` now covers the whole call, redirects included;
-  - preflight requires a synchronous bool predicate;
-  - GOAWAY is characterized and documented;
-  - the fixtures are hardened, and backend tripwire tests were added.
+  without running. The
+  [fourth revision](transport-audit-response.md#revision-after-fourth-review),
+  committed as `d597e31` (143 tests), fixed those.
 
-  **Operator decisions A to C** (in `decisions.md`, "Shared transport
-  backend") are pending before billed or consequential submissions. H2
-  and H3 remain open, and the holds stay. Next after re-review:
-  source-bound credentials (H2).
+  The [fifth review](transport-audit-fifth-review.md) confirmed the
+  submission replay fix. It found:
+  - a resend on a *reused* HTTP/2 connection after a covering GOAWAY;
+  - that `single_attempt` does not bound billed GET/HEAD chains;
+  - a preflight path that lost `sent=True`;
+  - limits on early async detection;
+  - fixture errors that looked like disconnects;
+  - documentation errors.
+
+  The uncommitted
+  [fifth revision](transport-audit-response.md#revision-after-fifth-review)
+  (162 tests pass, pending re-review) answers all of these:
+  - `single_attempt` is replaced by `refuse_replay`, `force_http1` and
+    `follow_redirects`;
+  - any request with a body uses a fresh connection;
+  - preflight validation is fully guarded;
+  - fixture failures surface;
+  - there is a positive `REQUEST_SIZE` tripwire;
+  - test counts are corrected.
+
+  **Decision B** (browser-profile traffic must not deviate from the
+  prevalent browser fingerprint) is implemented: `force_http1` is refused
+  for impersonating profiles, **with no exception path**. An earlier
+  version of this handoff said "unless explicitly allowed". That was an
+  assistant drafting error, not part of the operator's decision, and has
+  been removed.
+
+  **Operator decisions A and C** (in `decisions.md`, "Shared transport
+  backend") remain open before billed or consequential submissions; the
+  recommendations are there. H2 and H3 remain open, and the holds stay.
+  Next after re-review: source-bound credentials (H2).
 - The [shared transport](decisions.md#shared-transport-backend) passed local
   acceptance tests for routes, proxy-side DNS, redirects, credential
   isolation, TLS validation, and fail-closed behavior. Before live
