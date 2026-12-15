@@ -499,9 +499,10 @@ confusion with software development.
 
 The three annotators must come from different providers. The adjudicating
 annotator's provider must be outside the four studied companies. Annotators
-are reached through provider APIs over the
-[shared transport](#network-privacy-and-performance), and their calls fall
-under the [budget and recovery rules](#budget-and-recovery-rules). Record
+are reached directly through the AI gateway by the project-owned client, not
+the shared transport (operator, 2026-12-14; see
+[operator interface and annotator access](#operator-interface-and-annotator-access)),
+and their calls fall under the [budget and recovery rules](#budget-and-recovery-rules). Record
 each annotator's full configuration in the frozen codebook. Record the
 provider, access route (including any gateway), and version string in every
 decision-log record. Disclose any annotator supplied by, or financially tied
@@ -724,13 +725,95 @@ Account logout, automatic startup after host reboot, and continuation while
 the user's machine is offline are deployment follow-ups. See the
 [job lifecycle tests](research.md#jobs-after-client-disconnect).
 
+### Operator interface and annotator access
+
+Decided by the operator on 2026-12-14.
+
+- **Runtime split.** The standalone worker does everything that is
+  recorded: discovery, retrieval, annotator calls, the decision log and
+  budget accounting. A coding-agent harness (Claude Code, Codex or similar)
+  is optional and serves only as the operator's interface: planning
+  dialogue, scope and cost refinement, status, and review of results and
+  pending decisions.
+  - The harness never makes recorded study decisions.
+  - It does not fetch papers or search archives with its own web tools; it
+    asks Sciencebot, so retrieval stays on the shared transport. Only
+    instructions and harness permissions enforce this, so the CLI must cover
+    everything the operator role legitimately needs.
+  - Harness usage is a shared subscription, reported separately from the
+    objective's charges ([cost planning](#interactive-cost-planning)). If a
+    studied company's model helps draft queries or plans, disclose it under
+    [study integrity](#study-integrity).
+- **Command-line interface.** The operator interface is a CLI usable by a
+  person or a harness: no prompts unless an operator approval needs one,
+  `--json` output, stable exit codes and complete `--help`. No MCP server
+  for now: no credentials are shared with the harness, and a CLI works with
+  any harness or none. Revisit if structured tool access becomes necessary.
+- **Approvals are the operator's alone.** Commands that approve or raise a
+  budget, approve a scope change or authorize a replacement attempt act
+  only from an interactive terminal and require the operator to type a
+  confirmation, such as the cap amount. The worker records where each
+  approval came from. A harness can propose but not approve. Harness
+  permission rules denying these commands are optional extra protection,
+  not the control.
+- **Annotator calls go directly to the AI gateway, not through the shared
+  transport.** The transport exists for retrieval privacy (routes, DNS,
+  browser-resembling profiles). Annotator calls are authenticated with the
+  project's key, so routing them through it hides nothing. An HTTP proxy
+  for gateway calls may be added later as an explicit setting; environment
+  proxy variables are never honoured implicitly.
+- **Project-owned gateway client.** A small client on the Python standard
+  library, following `experiments/cost_vercel_validation.py`, instead of a
+  provider SDK or multi-provider library:
+  - no automatic retries; the budget rules decide every retry;
+  - an explicit connection timeout, idle timeout and overall deadline, set
+    from the objective's settings;
+  - the provider pinned on every request, so the gateway cannot switch
+    provider or model (whether it retries upstream is unverified);
+  - the key read from the environment or a secret store, never logged or
+    written to SQLite or the decision log;
+  - TLS validation preserved;
+  - the generation ID stored for reconciliation through `/v1/generation`.
+
+  *Rationale:* SDK defaults (automatic retries, long timeouts, implicit
+  environment proxies) conflict with the budget rules and an unattended
+  worker, reconciliation needs gateway-specific calls anyway, and the client
+  adds no dependencies.
+- **Annotation inputs and streaming.** Annotators receive the whole
+  extracted paper by default. This favours recall (code and data statements
+  are often in footnotes and appendices) and lets the codebook state exactly
+  what the annotator saw. Annotators are expected to run at high reasoning
+  effort, so calls may think for minutes before producing output.
+  Annotation calls stream:
+  - commit the generation ID as soon as it arrives, in its own short
+    transaction (the one exception to committing before network calls);
+  - apply an idle timeout and an overall deadline;
+  - record a decision only from a complete response that ends normally and
+    passes schema validation; partial output may be kept for diagnostics,
+    marked as partial, never as a decision;
+  - any other outcome is a failed attempt with an uncertain charge.
+    Aborting a stream does not cancel billing. Reconcile by generation ID
+    and retry only under the [budget and recovery rules](#budget-and-recovery-rules).
+
+  Unverified gateway behaviour, to be characterized with a capped live test
+  (authorized by the operator on 2026-12-14): whether the generation ID
+  arrives in the first chunk, whether anything is sent while a model
+  reasons, whether usage arrives in the final chunk, whether
+  `/v1/generation` covers streamed and aborted calls, and what an abort
+  bills. Until verified, assume the pessimistic case for each.
+- **No paid paper access.** Retrieval uses free sources and the
+  [Sci-Hub library](#sci-hub-library). No shared-transport call is billed.
+
 ## Network privacy and performance
 
 - Route every outbound HTTP(S) request made by the application through one
   shared transport and its configured privacy policy. This covers search,
-  metadata and pricing lookups, full-text retrieval, provider calls, and all
-  redirects and retries. Any SDK or helper that sends requests must use that
-  same configured transport.
+  metadata lookups, data-availability checks, full-text retrieval, and all
+  redirects and retries. Any SDK or helper that sends such requests must use
+  that same configured transport. Exception (operator, 2026-12-14): annotator
+  and other model calls go directly to the AI gateway through the
+  project-owned client; see
+  [operator interface and annotator access](#operator-interface-and-annotator-access).
 - Support configurable HTTP and SOCKS proxies and routing through a system
   VPN. Select the route before dispatch. When the policy requires a particular
   route, fail closed if it is unavailable or cannot be verified, including
@@ -959,8 +1042,17 @@ The implementation is in `src/sciencebot/transport/`:
   applies unchanged: the step stays pending.
 
   **Operator decisions:**
-  - **A. Which calls use which controls. Open.** Recommendation in the
-    [sixth revision](transport-audit-response.md#revision-after-sixth-review):
+
+  *Scope change (2026-12-14):* model calls no longer use the shared
+  transport, and no paper source is paid, so no planned transport call is
+  billed. A and C are narrowed below; the guidance above stays as library
+  behaviour for any future billed or consequential transport call.
+  - **A. Which calls use which controls. Not needed for the current scope.**
+    No planned transport call is billed or consequential, so no call needs
+    these controls for billing reasons. Reopen before any is added (a paid
+    source, an authenticated submission); the earlier recommendation, from
+    the [sixth revision](transport-audit-response.md#revision-after-sixth-review),
+    then applies:
     - billed or state-changing submissions on the `api` profile:
       `refuse_replay` + `force_http1` + `follow_redirects=False`, after a
       compatibility check per provider;
@@ -983,12 +1075,14 @@ The implementation is in `src/sciencebot/transport/`:
     - They keep the fresh-connection HTTP/2 resends (REFUSED_STREAM,
       GOAWAY below the stream), so any consequential browser-profile
       submission also needs provider idempotency or reconciliation.
-  - **C. Idempotency, reconciliation or both. Open.** Recommended: provider
-    idempotency, with a key derived from the durable attempt ID and only
-    within the provider's verified guarantee and retention window, plus
-    reconciliation of every billed attempt. Where there is no guarantee,
-    recover by request ID and pause on ambiguity. No provider guarantee has
-    been verified.
+  - **C. Idempotency, reconciliation or both. Open, now a question for the
+    gateway client**, since model calls are the only billed traffic.
+    Recommended: reconcile every billed attempt through `/v1/generation`,
+    and use idempotency only where the gateway or provider verifiably
+    guarantees it, with a key derived from the durable attempt ID and only
+    within its retention window. Where there is no guarantee, recover by
+    generation ID and pause on ambiguity. No gateway or provider idempotency
+    guarantee has been verified.
 - Profiles: `api` (no impersonation) and `chrome` (curl-impersonate
   `chrome146`).
 

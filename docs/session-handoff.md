@@ -1,6 +1,6 @@
 # Session handoff
 
-Updated 2026-12-11 UTC. The project is ready for initial Python application
+Updated 2026-12-14 UTC. The project is ready for initial Python application
 implementation on `design-0.1`. The scripts under `experiments/` are research
 prototypes. The application framework, retrieval, and citation
 verification components still await implementation.
@@ -72,8 +72,9 @@ to preserve pauses, pending approvals, and interrupted paid attempts.
 [Worker acceptance cases](research.md#jobs-after-client-disconnect)
 
 Use the shared transport boundary when moving from saved pages to live HTTP.
-Configure search, retrieval, provider clients, and the Sci-Hub library through
-that boundary. Validate required routes, destination DNS, and credential
+Configure search, retrieval, and the Sci-Hub library through that boundary.
+Model calls go directly to the AI gateway through a project-owned client
+(operator, 2026-12-14). Validate required routes, destination DNS, and credential
 scoping with controlled endpoints before live integrations. The transport
 backend and deployment VPN enforcement still need to be selected.
 [Network privacy policy](decisions.md#network-privacy-and-performance) ·
@@ -249,9 +250,11 @@ read-only reconciliation. The local test baseline runs without credentials.
   HTTP/2 wire transmission.
 
   **Operator decisions A and C** (in `decisions.md`, "Shared transport
-  backend") remain open before billed or consequential submissions; the
-  recommendations are there and in the sixth revision. Their being open does
-  not block transport remediation. H2 (credential authorization) and H3
+  backend") were narrowed on 2026-12-14: model calls left the transport and
+  no paper source is paid, so A is not needed for the current scope and C
+  (open) concerns the gateway client. The sixth revision's prompt for the
+  seventh review predates this. H2 now concerns only credentials for paper
+  sources. H2 (credential authorization) and H3
   (resolved-address enforcement) remain open, and the holds on
   authenticated live integrations and unrestricted retrieval stay. Next
   after re-review: source-bound credentials (H2).
@@ -265,12 +268,21 @@ read-only reconciliation. The local test baseline runs without credentials.
   - test HTTPS through an HTTP proxy end to end;
   - add streaming downloads to disk.
 
-  VPN routing is deferred. Use the transport for search, the Sci-Hub library,
-  and annotator API calls. The standalone OpenAI and Vercel cost experiments use direct
-  HTTPS connections, so their results cover cost and recovery only. Test the
+  VPN routing is deferred. Use the transport for search, metadata and the
+  Sci-Hub library. Annotator calls go directly to the gateway (operator,
+  2026-12-14), as the standalone OpenAI and Vercel cost experiments already
+  do. Test the
   provisional 300-second retrieval deadline on slow links.
   [Network privacy policy](decisions.md#network-privacy-and-performance) ·
   [Retrieval limits](decisions.md#full-text-retrieval-limits)
+- **Operator interface and model access** (decided 2026-12-14, see
+  [decisions](decisions.md#operator-interface-and-annotator-access)): the
+  standalone worker does everything recorded; a harness is optional and only
+  the operator's interface, through a CLI whose approvals need the operator
+  at an interactive terminal. Annotators get whole papers at high reasoning
+  effort through a project-owned, streaming, no-retry gateway client.
+  Next: characterize the gateway's streaming behaviour with a capped live
+  test (authorized), then build the client.
 - Design and eventually validate the project-owned Sci-Hub library, including
   current source behavior, metadata and identity checks, trusted destinations,
   safe file handling, structured errors, and shared transport integration.

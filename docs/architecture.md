@@ -83,9 +83,19 @@ claims and supporting passages, including page references where available.
   each settlement once. The objective's setting controls whether a failed
   request with an unknown charge keeps its reservation. See the
   [budget and recovery rules](decisions.md#budget-and-recovery-rules).
+- **Operator interface:** a command-line program, usable directly or by an
+  optional coding-agent harness acting for the operator. It submits and
+  inspects objectives and jobs; budget and scope approvals require the
+  operator at an interactive terminal. The harness never makes recorded
+  decisions or fetches sources itself. See
+  [operator interface and annotator access](decisions.md#operator-interface-and-annotator-access).
+- **Model access:** a project-owned AI gateway client used by the worker for
+  annotator calls. It connects directly to the gateway, streams responses,
+  never retries on its own, and stores generation IDs for reconciliation.
 - **Outbound networking:** pass the configured shared HTTP transport to
-  search and retrieval adapters, provider clients, and other components that
-  make HTTP requests. The transport enforces destination and DNS routing,
+  search, metadata and retrieval adapters, the Sci-Hub library, and other
+  components that fetch research material. Model calls use the gateway
+  client instead. The transport enforces destination and DNS routing,
   redirect checks, source session isolation, timeouts, rate limits, and reusable
   profiles. The interface should allow later backends. See the
   [network privacy and performance policy](decisions.md#network-privacy-and-performance).
