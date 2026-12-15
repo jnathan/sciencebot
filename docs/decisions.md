@@ -795,12 +795,20 @@ Decided by the operator on 2026-12-14.
     Aborting a stream does not cancel billing. Reconcile by generation ID
     and retry only under the [budget and recovery rules](#budget-and-recovery-rules).
 
-  Unverified gateway behaviour, to be characterized with a capped live test
-  (authorized by the operator on 2026-12-14): whether the generation ID
-  arrives in the first chunk, whether anything is sent while a model
-  reasons, whether usage arrives in the final chunk, whether
-  `/v1/generation` covers streamed and aborted calls, and what an abort
-  bills. Until verified, assume the pessimistic case for each.
+  A [capped live test](../experiments/2026-12-15-gateway-streaming.md) on
+  2026-12-15 UTC (two OpenAI models, one run per case) found:
+  - the generation ID arrives in the first chunk, before any reasoning;
+  - usage and cost arrive in the last chunk and matched `/v1/generation`;
+  - `/v1/generation` covers streamed and aborted calls but returns 404 at
+    first (6 to 30 s here), so a 404 is not evidence of no charge;
+  - an aborted call ran to completion and was billed in full, with its
+    output lost. Set the idle timeout and deadline generously: aborting
+    saves no money.
+
+  Still unverified: silence during minutes of reasoning (5.8 s was the
+  longest seen, with no keepalives), other providers' behaviour, upstream
+  retries by the gateway, and idempotency support. Assume the pessimistic
+  case for each.
 - **No paid paper access.** Retrieval uses free sources and the
   [Sci-Hub library](#sci-hub-library). No shared-transport call is billed.
 

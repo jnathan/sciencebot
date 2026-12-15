@@ -47,6 +47,16 @@ PROBES = {
             "reply with the number of valid orders on the last line."
         ),
     },
+    "long_reasoning": {
+        "model": "reasoning", "max_tokens": 40000, "read_timeout": 600, "abort": False,
+        "effort": "high",
+        "prompt": (
+            "Synthetic exercise. Without code, count the permutations of 1 to 9 in which no two "
+            "neighbouring entries differ by 1 and the first entry is smaller than the last. "
+            "Derive the count two independent ways and check that they agree. "
+            "Reply with only the final number."
+        ),
+    },
     "abort": {
         "model": "fast", "max_tokens": 1200, "read_timeout": 60, "abort": True,
         "prompt": "Write the integers from 1 to 400 separated by single spaces.",

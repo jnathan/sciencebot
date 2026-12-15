@@ -113,7 +113,7 @@ class ProbeTests(unittest.TestCase):
         directory = Path(self.tmp.name) / "run"
         observations = probe.run(self.gateway, directory, {"fast": "openai/fast", "reasoning": "openai/think"},
                                  "0.25", sleep=lambda seconds: None)
-        self.assertEqual(set(observations["probes"]), {"fast", "reasoning", "abort"})
+        self.assertEqual(set(observations["probes"]), {"fast", "reasoning", "long_reasoning", "abort"})
         for entry, generation in zip(observations["probes"].values(), GENS):
             self.assertEqual(entry["billing"]["id"], generation)
             self.assertNotIn("secret_note", entry["billing"])
@@ -125,7 +125,7 @@ class ProbeTests(unittest.TestCase):
             self.assertNotIn(b"synthetic-key", path.read_bytes())
         with closing(Budget(directory / "ledger.sqlite")) as budget:
             balance = budget.balance()
-            self.assertEqual((balance["settled"], balance["reserved"], balance["held"]), (3 * 12300, 0, 0))
+            self.assertEqual((balance["settled"], balance["reserved"], balance["held"]), (4 * 12300, 0, 0))
 
     def test_reservation_beyond_cap_skips_the_probe(self):
         directory = Path(self.tmp.name) / "tiny"

@@ -1,6 +1,6 @@
 # Session handoff
 
-Updated 2026-12-14 UTC. The project is ready for initial Python application
+Updated 2026-12-15 UTC. The project is ready for initial Python application
 implementation on `design-0.1`. The scripts under `experiments/` are research
 prototypes. The application framework, retrieval, and citation
 verification components still await implementation.
@@ -281,8 +281,10 @@ read-only reconciliation. The local test baseline runs without credentials.
   the operator's interface, through a CLI whose approvals need the operator
   at an interactive terminal. Annotators get whole papers at high reasoning
   effort through a project-owned, streaming, no-retry gateway client.
-  Next: characterize the gateway's streaming behaviour with a capped live
-  test (authorized), then build the client.
+  The gateway's [streaming behaviour](../experiments/2026-12-15-gateway-streaming.md)
+  was characterized for $0.0015: the generation ID arrives first, and an
+  aborted call is still billed in full. Next: build the client. Repeat the
+  probe on each annotator provider once the annotators are chosen.
 - Design and eventually validate the project-owned Sci-Hub library, including
   current source behavior, metadata and identity checks, trusted destinations,
   safe file handling, structured errors, and shared transport integration.
